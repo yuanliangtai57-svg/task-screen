@@ -19,7 +19,7 @@
   function applyLocal(x, item, tasks) {
     const c = item.change, next = { ...x };
     if (item.consult) {
-      if (!x.consult || item.consult.fresh) next.consult = { state: 'starting', startedAt: item.at };
+      next.consult = { state: 'starting', startedAt: item.at }; // 続きを開く時も、パソコンの返事までは待っている形にする
       return next;
     }
     if ('seen' in c) next.seen = true;
@@ -41,9 +41,17 @@
     return out.map(x => settle(x, today));
   }
 
+  // まだパソコンの返事を待っているもの
+  const isWaiting = (item, reply) => !reply || !!(item.consult && reply.doing);
+  // 端末に残しておくもの。返事が済んだものは1日、待っているものとだめだったものは30日
+  function isKept(item, reply, now) {
+    const age = now - new Date(item.at);
+    return age < (isWaiting(item, reply) || reply.error ? 30 : 1) * DAY;
+  }
+
   const encode = value => btoa(Array.from(new TextEncoder().encode(JSON.stringify(value)), b => String.fromCharCode(b)).join(''));
 
-  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, encode, localToday }; return; }
+  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, encode, localToday, isWaiting, isKept }; return; }
 
   /* ========== ここから画面のある所だけ ========== */
   const W = root.WORDS, $ = s => document.querySelector(s);
@@ -51,7 +59,6 @@
     consultHint: 'Orca に相談役の会話が開きます。パソコンが動いている時に使えます',
     consultStarting: '相談役を呼んでいます（1分ほど）',
     consultResuming: '相談役に頼んでいます',
-    consultOpened: 'パソコンに頼みました。1分ほどで、Orca に会話が開きます',
     consultFailed: '相談を始められませんでした。パソコンの Orca を確認してください',
     stopped: 'つながりません。電波を確認してください',
     errNetwork: 'つながりません。電波を確認してください',
@@ -89,9 +96,9 @@
   function state() {
     const now = Date.now(), done = new Map(snap.applied.map(a => [a.id, a]));
     const old = sent.length;
-    sent = sent.filter(i => !(done.has(i.id) && !done.get(i.id).error && now - new Date(i.at) > DAY) && now - new Date(i.at) < 30 * DAY);
+    sent = sent.filter(i => isKept(i, done.get(i.id), now));
     if (sent.length !== old) saveSent();
-    const waiting = sent.filter(i => !done.has(i.id) || (i.consult && done.get(i.id).doing));
+    const waiting = sent.filter(i => isWaiting(i, done.get(i.id)));
     const failed = sent.find(i => done.get(i.id)?.error);
     const slow = waiting.filter(i => now - new Date(i.at) > SLOW).length;
     say(failed ? `「${failed.title}」: ${done.get(failed.id).error}（押すと消えます）`
@@ -114,10 +121,9 @@
         if (url === '/api/state') { await load({ signal: options.signal }); return answer(200, state()); }
         const [, id, talk] = /^\/api\/tasks\/(\d+)(\/consult)?$/.exec(url);
         const body = JSON.parse(options.body);
-        const had = talk && state().tasks.find(x => x.id === +id)?.consult;
         await ask(+id, talk ? { consult: { fresh: body.fresh === true } } : { change: body });
         const task = state().tasks.find(x => x.id === +id);
-        return answer(200, talk ? { result: had && !body.fresh ? 'resumed' : 'started', task } : { task });
+        return answer(200, talk ? { result: 'started', task } : { task });
       } catch (err) {
         if (err.key) { localStorage.removeItem(KEY); setTimeout(() => location.reload(), 1500); }
         throw err;
