@@ -51,7 +51,7 @@
     consultHint: 'Orca に相談役の会話が開きます。パソコンが動いている時に使えます',
     consultStarting: '相談役を呼んでいます（1分ほど）',
     consultResuming: '相談役に頼んでいます',
-    consultOpened: 'Orca のアプリで、相談役の会話を開いてください',
+    consultOpened: 'パソコンに頼みました。1分ほどで、Orca に会話が開きます',
     consultFailed: '相談を始められませんでした。パソコンの Orca を確認してください',
     stopped: 'つながりません。電波を確認してください',
     errNetwork: 'つながりません。電波を確認してください',
@@ -74,8 +74,11 @@
     throw shown(`GitHub が受け付けませんでした（${res.status}）`);
   }
 
-  const load = async options => { snap = await call('/contents/app.json', { raw: true, ...options }); };
+  // 置き場所が公開に変わっていたら、読むのも送るのも止める
+  const checkPrivate = async options => { if ((await call('', options)).private !== true) throw shown('タスクの置き場所が公開になっているため、止めました'); };
+  const load = async options => { [snap] = await Promise.all([call('/contents/app.json', { raw: true, ...options }), checkPrivate(options)]); };
   const ask = async (task, body) => {
+    await checkPrivate();
     const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
     const item = { v: 1, id, task, at: new Date().toISOString(), ...body };
     await call(`/issues/${snap.inbox}/comments`, { method: 'POST', body: JSON.stringify({ body: encode(item) }) });
@@ -88,7 +91,7 @@
     const old = sent.length;
     sent = sent.filter(i => !(done.has(i.id) && !done.get(i.id).error && now - new Date(i.at) > DAY) && now - new Date(i.at) < 30 * DAY);
     if (sent.length !== old) saveSent();
-    const waiting = sent.filter(i => !done.has(i.id));
+    const waiting = sent.filter(i => !done.has(i.id) || (i.consult && done.get(i.id).doing));
     const failed = sent.find(i => done.get(i.id)?.error);
     const slow = waiting.filter(i => now - new Date(i.at) > SLOW).length;
     say(failed ? `「${failed.title}」: ${done.get(failed.id).error}（押すと消えます）`
