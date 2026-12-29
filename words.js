@@ -1,0 +1,153 @@
+window.WORDS = {
+  // 画面の上
+  appTitle: 'タスク',
+  todayLine: '{m}月{d}日（{w}）',
+  open: '未完了',
+  done: '完了',
+  newCount: '新着 {n}件',
+  newItem: '新着',
+
+  // 今日やる ※
+  todayList: '今日やる',
+  todayEmpty: 'ほかのタスクから選べます', // 今日やるが0件の時
+  rest: 'ほかのタスク',
+  toToday: '今日へ',
+  toTodayLabel: '今日やるに入れる：{title}', // 読み上げ用
+  pickToday: '今日やるに入れる',
+  unpickToday: '今日やるから外す',
+  todayFixed: '期限が今日か過ぎているため、外せません',
+  toastToday: '今日やるに入れました',
+
+  // 期限の見出し
+  today: '今日',
+  week: '7日以内',
+  approxPast: '目安を過ぎた', // 目安の日を過ぎたもの
+  later: 'それ以降',
+  noDue: '期限なし',
+
+  // 完了側の見出し ※
+  doneToday: '今日',
+  doneWeek: '7日以内',
+  doneBefore: 'それより前',
+
+  // 日付 ※
+  dateToday: '今日',
+  dateTomorrow: '明日',
+  dateAgo: '{date}（{n}日前）',
+  dateWeekday: '{date}（{w}）',
+  dateDone: '{date} 完了',
+  dateApprox: '{date}ごろ',
+  dateApproxFull: '{date}ごろ（目安）',
+  dateApproxPast: '{date}ごろ（目安を過ぎた）',
+  dateOverdue: '{date}・期限切れ',
+  dateIsToday: '{date}・今日',
+  weekdays: '日月火水木金土',
+
+  // タグ
+  tags: 'タグ',
+  allTags: 'すべて',
+  tagsEmpty: 'タグはまだありません', // ※
+  filter: '絞り込み',
+  clearFilter: '解除',
+  expand: '{title} の中を開く',
+  collapse: '{title} の中を閉じる',
+  showResult: '{n}件を表示', // ※
+
+  // 完了の切り替え
+  check: '完了',
+  checkLabel: '完了：{title}', // 読み上げ用
+  toastDone: '完了にしました',
+  toastOpen: '未完了に戻しました',
+  undo: '取り消し',
+
+  // 詳細
+  detail: '詳細',
+  close: '閉じる',
+  fieldTitle: 'タスク名',
+  note: '説明',
+  noNote: '説明はありません', // ※
+  edit: '編集',
+  toOpen: '未完了に戻す',
+  approx: '目安', // 期限が、おおよその時期の時
+  approxHint: '日付を直すと外れます', // ※
+  fieldDue: '期限',
+  clearDue: '期限なし',
+  levels: ['区分', '会社', '案件', '作業'],
+  none: 'なし',
+  newName: '新しい名前を入力…', // ※
+  newNameLabel: '{title}の新しい名前',
+  source: '出典',
+  added: '追加日',
+  dateFull: '{y}年{m}月{d}日',
+  save: '保存',
+  cancel: 'キャンセル',
+  toastSaved: '保存しました', // ※
+  errTitle: 'タスク名を入力してください', // ※
+  errNote: '説明は{max}文字までです（今は{n}文字）', // ※
+  errName: '名前を入力してください', // ※
+  errDate: '日付を最後まで入力してください', // ※
+  unsaved: '保存していない変更があります', // ※
+  keepEditing: '編集を続ける', // ※
+  discard: '変更を破棄', // ※
+
+  // 相談 ※
+  consult: '相談する',
+  consultHint: '相談役と進め方を決めます',
+  consultResume: '相談の続きを開く',
+  consultNew: '新しく相談する',
+  consultStarting: '相談役を呼んでいます',
+  consultResuming: '会話を開いています',
+  consultOpened: '相談役の会話を開きました',
+  consultFailed: '相談を始められませんでした。Orca が起動しているか確認してください',
+  consultOpenFailed: '会話を開けませんでした。Orca が起動しているか確認してください',
+  consultLost: '前の会話は、もう開けません',
+  consultUnknown: '会話が始まったか分かりません。Orca に相談役の会話がなければ、新しく相談してください',
+
+  // タスクではない ※
+  dismiss: 'タスクではない',
+  dismissHint: '記録は残ります',
+  toastDismissed: '一覧から外しました',
+  dismissedLink: 'タスクではないもの {n}件',
+  dismissedTitle: 'タスクではないもの',
+  back: '戻る',
+  restore: '一覧に戻す',
+  restoreLabel: '一覧に戻す：{title}', // 読み上げ用
+  toastRestored: '一覧に戻しました',
+
+  // 明るさの切り替え ※
+  toLight: '明るい画面にする',
+  toDark: 'ダークモードにする',
+
+  // うまくいかなかった時 ※
+  errCompany: '会社を選んでください',
+  stopped: 'アプリが止まっています。動き出すと自動で戻ります',
+  errNetwork: 'つながりません。アプリが起動しているか確認してください',
+
+  // 編集中に、同じ項目がほかで変わった時 ※
+  conflict: 'ほかの場所で変更されています',
+  conflictNow: '最新の{name}：{value}',
+  showLatest: '最新の内容を見る',
+  saveMine: '自分の内容で保存',
+
+  // Orca の右の欄 ※
+  openBig: '大きく開く',
+  starting: 'アプリを起動しています',
+  startFailed: 'アプリを起動できませんでした',
+  portTaken: '同じ番号を別のアプリが使っています',
+  folderMissing: 'アプリのフォルダが見つかりません',
+  openedBrowser: 'ブラウザで開きました',
+  openFailed: '開けませんでした',
+  appsTitle: 'アプリ一覧',
+  appRunning: '動作中',
+  appStopped: '停止中',
+  appStarting: '起動しています',
+  appOther: '別のアプリが使用中',
+  appSilent: '応答なし',
+  appsFailed: '一覧を読み込めませんでした',
+
+  // 0件
+  emptyDismissed: 'タスクではないものはありません',
+  emptyOpen: '未完了のタスクはありません',
+  emptyDone: '完了したタスクはまだありません',
+  emptyFilter: '該当するタスクはありません',
+};

@@ -1,0 +1,623 @@
+'use strict';
+
+// 画面の動き。言葉は words.js、色は style.css にある。
+// タスク名などの文字は、必ず esc() を通してから画面に入れる（HTMLとして実行させない）
+(function () {
+
+/* ========== 共通 ========== */
+const W = window.WORDS, $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const t = (k, v = {}) => W[k].replace(/\{(\w+)\}/g, (_, x) => v[x] ?? '');
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const phone = matchMedia('(max-width:1079px)');
+const CHECK = '<span class="ring"><svg viewBox="0 0 14 14"><path d="m3 7.300 2.700 2.700L11 4.300"/></svg></span>';
+const CHEV = '<svg class="chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg>';
+const X = '<svg viewBox="0 0 18 18"><path d="m4 4 10 10M14 4 4 14"/></svg>';
+const CATEGORIES = ['仕事', 'プライベート'];
+const COLORS = 16; // style.css の .c0〜.c15
+const MAX_NOTE = 2000; // src/tags.js と同じ
+
+const HOST = window.TASK_HOST; // Orca のパネルの中だけにある。読み書きの頼み先が変わる
+
+/* ========== 日付 ========== */
+let today = '';
+const iso = d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+const localDay = stamp => iso(new Date(stamp)); // 保存されている日時 → このパソコンの日付
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const diff = s => Math.round((parse(s) - parse(today)) / 864e5);
+const parts = s => { const d = parse(s); return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), w: W.weekdays[d.getDay()] }; };
+function md(s) { const p = parts(s); return (Math.abs(diff(s)) > 180 ? p.y + '/' : '') + p.m + '/' + p.d; }
+// 詳細に出す期限。目安は、決まった期限と見分けられるように書く
+function dueFull(x) {
+  if (!x.due) return W.noDue;
+  const n = diff(x.due), late = n < 0 && !x.done;
+  if (x.dueApprox) return t(late ? 'dateApproxPast' : 'dateApproxFull', { date: md(x.due) });
+  const date = t('dateWeekday', { date: md(x.due), w: parts(x.due).w });
+  return late ? t('dateOverdue', { date }) : n === 0 && !x.done ? t('dateIsToday', { date }) : date;
+}
+function dueText(s, approx) {
+  const n = diff(s);
+  if (approx) return t('dateApprox', { date: md(s) });
+  if (n < 0) return t('dateAgo', { date: md(s), n: -n });
+  if (n === 0) return W.dateToday;
+  if (n === 1) return W.dateTomorrow;
+  return t('dateWeekday', { date: md(s), w: parts(s).w });
+}
+
+/* ========== 状態 ========== */
+let tasks = [], view = 'open', filter = [], selected = null, draft = null, original = null, base = null, conflict = null, pending = null, opener = null, busy = false;
+let approxTouched = false, readHtml = ''; // 目安を自分で切り替えたか、今出している読む画面
+const treeOpen = new Map(CATEGORIES.map(c => [keyOf([c]), true]));
+const fold = window.PARTS.createFold(() => HOST?.storage ?? localStorage);
+let toastTimer, renderTimer, undoFn = null;
+
+function keyOf(path) { return JSON.stringify(path); }
+const starts = (tag, p) => p.every((x, i) => tag[i] === x);
+const find = id => tasks.find(x => x.id === id);
+const colorClass = n => (n === null || n === undefined ? '' : ` c${n % COLORS}`);
+// 会社と案件の組の色。案件まで選んでいなければ、会社だけのタグの色
+const pathColor = p => (p[1] ? tasks.find(x => x.tag[1] === p[1] && x.tag[2] === p[2])?.color : undefined);
+const companyOrder = name => Math.min(...tasks.filter(x => x.tag[1] === name).map(x => x.id));
+const pathHtml = p => `<span class="path">${p.map((name, i) =>
+  `${i ? '<span aria-hidden="true">›</span>' : ''}<span class="chip${i > 1 || (i && p.length === 2) ? colorClass(pathColor(p)) : ''}"><span>${esc(name)}</span></span>`).join('')}</span>`;
+
+/* ========== 保存先とのやりとり ========== */
+async function api(url, options) {
+  let res;
+  try { res = await (HOST ? HOST.fetch(url, options) : fetch(url, options)); } catch (err) {
+    throw err.shown ? err : Object.assign(new Error(W.errNetwork), { offline: true });
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(body.error || W.errNetwork), res.status === 409 ? { conflict: body } : {});
+  return body;
+}
+async function patch(id, change) {
+  try {
+    return await refresher.write(async () => {
+      const { task } = await api(`/api/tasks/${id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+      });
+      tasks = tasks.map(x => (x.id === id ? task : x));
+      return task;
+    });
+  } catch (err) {
+    if (err.offline) refresher.run(); // 止まっていることを知らせ、動き出すのを待つ
+    throw err;
+  }
+}
+// 自動の読み直し。見えている間は1分ごと、画面に戻った時、止まった後に動き出した時
+let pressing = false; // 押している途中で一覧を作り直すと、その操作が消えるため
+const refresher = window.PARTS.createRefresher({
+  get: async () => {
+    const data = await api('/api/state', { signal: AbortSignal.timeout(10000) });
+    if (!Array.isArray(data.tasks)) throw new Error(W.errNetwork);
+    return data;
+  },
+  apply: refresh,
+  blocked: () => pressing || !!$('.leaving'),
+  visible: () => !document.hidden,
+  trouble: err => { const text = err ? (err.offline ? W.stopped : err.message) : ''; if ($('#notice').textContent !== text) $('#notice').textContent = text; },
+});
+function refresh(data) {
+  if (data.today === today && JSON.stringify(data.tasks) === JSON.stringify(tasks)) return;
+  keepPlace(() => {
+    today = data.today; tasks = data.tasks;
+    $('#date').textContent = t('todayLine', parts(today));
+    render();
+  }, $('#main').scrollTop > 0);
+  if (selected !== null && !draft && find(selected)) drawRead();
+  // 編集中の入力はそのまま。完了の印だけ、今の状態に合わせる（押した時に逆の動きにならないように）
+  const x = selected !== null && find(selected), state = $('#detail .state');
+  if (x && state) { state.classList.toggle('is-done', x.done); state.setAttribute('aria-checked', x.done); }
+}
+
+// 見えている行の位置を覚えておき、draw で上に何か増えても同じ場所を見せ続ける。moved は、自分から動く行
+function keepPlace(draw, on = true, moved) {
+  const main = $('#main'), rows = on ? $$('.row', main).filter(r => +r.dataset.id !== moved).map(r => [r.dataset.id, r.getBoundingClientRect()]).filter(([, r]) => r.bottom > 44) : [];
+  draw();
+  for (const [id, rect] of rows) {
+    const el = $(`.row[data-id="${id}"]`, main);
+    if (el) { main.scrollTop += el.getBoundingClientRect().top - rect.top; break; }
+  }
+}
+
+/* ========== 一覧 ========== */
+const active = () => tasks.filter(x => !x.dismissed);
+const inView = () => (view === 'dismissed' ? tasks.filter(x => x.dismissed) : active().filter(x => x.done === (view === 'done')));
+const shown = () => inView().filter(x => starts(x.tag, filter));
+const dueNow = x => !!x.due && !x.dueApprox && diff(x.due) <= 0; // 決まった期限が今日か過ぎた。自動で「今日やる」に入る
+function groupOf(x) {
+  if (x.done) { const n = -diff(localDay(x.doneAt)); return n <= 0 ? 'doneToday' : n <= 7 ? 'doneWeek' : 'doneBefore'; }
+  if (dueNow(x) || x.todayBy) return 'todayList';
+  if (!x.due) return 'noDue';
+  const n = diff(x.due); return n < 0 ? 'approxPast' : n === 0 ? 'today' : n <= 7 ? 'week' : 'later';
+}
+function sections() {
+  const keys = view === 'open' ? ['todayList', 'today', 'approxPast', 'week', 'later', 'noDue'] : ['doneToday', 'doneWeek', 'doneBefore'];
+  const all = shown();
+  const list = keys.map(k => ({ k, items: all.filter(x => groupOf(x) === k) })).filter(s => s.items.length);
+  const filled = list.map(s => s.k).filter(k => k !== 'todayList');
+  list.forEach(s => {
+    s.items.sort((a, b) => (s.k.startsWith('done') ? b.doneAt.localeCompare(a.doneAt) : (a.due || '9999').localeCompare(b.due || '9999') || a.id - b.id));
+    s.open = s.k === 'todayList' || fold.isOpen(s.k, filled);
+  });
+  return list;
+}
+function chip(x) {
+  const [category, company, project] = x.tag;
+  return `<span class="chip${colorClass(x.color)}" title="${esc(x.tag.join(' › '))}"><span>${esc(project || company || category)}</span>${project ? `<span class="co"> / ${esc(company)}</span>` : ''}</span>`;
+}
+const memo = x => { const line = (x.note || '').split('\n').find(s => s.trim()); return line ? `<span class="memo">${esc(line.trim())}</span>` : ''; };
+const newDot = `<span class="dot" role="img" aria-label="${esc(W.newItem)}"></span>`;
+const isNew = x => !x.seen && !x.done;
+function row(x) {
+  const due = x.done ? `<span class="due">${esc(t('dateDone', { date: md(localDay(x.doneAt)) }))}</span>`
+    : `<span class="due${x.due && !x.dueApprox && diff(x.due) < 0 ? ' late' : ''}">${x.due ? esc(dueText(x.due, x.dueApprox)) : ''}</span>`;
+  return `<li class="row${x.done ? ' is-done' : ''}${selected === x.id ? ' is-sel' : ''}" data-id="${x.id}">
+    <button type="button" class="check" data-key="c${x.id}" role="checkbox" aria-checked="${x.done}" aria-label="${esc(t('checkLabel', { title: x.title }))}" title="${esc(W.check)}">${CHECK}</button>
+    <button type="button" class="open" data-key="o${x.id}"><span class="txt"><span class="ttl">${isNew(x) ? newDot : ''}${esc(x.title)}</span></span>
+    <span class="meta">${chip(x)}${due}</span></button>${x.done || groupOf(x) === 'todayList' ? ''
+    : `<button type="button" class="add" data-act="toToday" data-key="n${x.id}" aria-label="${esc(t('toTodayLabel', { title: x.title }))}"><span>${esc(W.toToday)}</span></button>`}</li>`;
+}
+function render(focusKey) {
+  if (!today) return;
+  focusKey = focusKey || document.activeElement?.dataset?.key;
+  const cnt = d => active().filter(x => x.done === d && starts(x.tag, filter)).length;
+  $$('.tab').forEach(b => {
+    const d = b.dataset.view === 'done';
+    b.innerHTML = `${esc(d ? W.done : W.open)}<span>${cnt(d)}</span>`;
+    b.setAttribute('aria-pressed', String(b.dataset.view === view));
+  });
+  const fresh = active().filter(isNew).length;
+  $('#newcount').innerHTML = fresh ? `<span class="dot"></span>${esc(t('newCount', { n: fresh }))}` : '';
+  $('#filter').innerHTML = filter.length ? `<div class="filter">${pathHtml(filter)}
+    <button type="button" class="icon" data-act="clear" data-key="clear" aria-label="${esc(W.clearFilter)}" title="${esc(W.clearFilter)}">${X}</button></div>` : '';
+  $('#list').innerHTML = view === 'dismissed' ? dismissedHtml() : listHtml() + dismissedLink();
+  renderTree();
+  if (focusKey) $(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+}
+function listHtml() {
+  const secs = sections();
+  if (!secs.length) return emptyHtml(view === 'done' ? W.emptyDone : W.emptyOpen);
+  if (view === 'done') return secs.map(s => sectionHtml(s, 'h2')).join('');
+  // 「今日やる」はいつも出す。ほかの期限の見出しは「ほかのタスク」の中に入れる
+  const now = secs.find(s => s.k === 'todayList')?.items || [], rest = secs.filter(s => s.k !== 'todayList'), items = rest.flatMap(s => s.items);
+  return `<section class="sec todayList"><h2><span>${esc(W.todayList)}</span><span class="n">${now.length}</span></h2>
+    ${now.length ? `<ul>${now.map(row).join('')}</ul>` : `<p class="hint">${esc(W.todayEmpty)}</p>`}</section>
+    ${items.length ? sectionHtml({ k: 'rest', items, open: fold.isOpen('rest', []), body: rest.map(s => sectionHtml(s, 'h3')).join('') }, 'h2') : ''}`;
+}
+function sectionHtml({ k, items, open, body }, h) {
+  return `<section class="sec ${k}"><${h}><button type="button" class="secbtn" data-fold="${k}" data-key="s${k}" aria-expanded="${open}">
+    ${CHEV}<span>${esc(W[k])}</span><span class="n">${items.length}</span>${!open && items.some(isNew) ? newDot : ''}</button></${h}>
+    ${open ? body || `<ul>${items.map(row).join('')}</ul>` : ''}</section>`;
+}
+function emptyHtml(msg) {
+  return `<div class="empty">${CHECK}<strong>${esc(filter.length ? W.emptyFilter : msg)}</strong>${filter.length ? `<button type="button" class="btn" data-act="clear">${esc(W.clearFilter)}</button>` : ''}</div>`;
+}
+
+/* ========== タスクではないもの ========== */
+// 一覧のいちばん下に、小さく置く。1件もなければ出さない
+function dismissedLink() {
+  const n = tasks.length - active().length;
+  return n ? `<div class="gone"><button type="button" data-act="showDismissed" data-key="gone">${esc(t('dismissedLink', { n }))}</button></div>` : '';
+}
+function dismissedHtml() {
+  const items = shown().sort((a, b) => b.dismissedAt.localeCompare(a.dismissedAt));
+  return `<div class="gonehead"><button type="button" class="icon" data-act="leaveDismissed" data-key="back" aria-label="${esc(W.back)}" title="${esc(W.back)}"><svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg></button><h2>${esc(W.dismissedTitle)}</h2></div>
+    ${items.length ? `<ul>${items.map(x => `<li class="row gonerow" data-id="${x.id}"><div><span class="ttl">${esc(x.title)}</span>${memo(x)}${chip(x)}${x.source ? `<small>${esc(W.source)}：${esc(x.source)}</small>` : ''}</div>
+      <button type="button" class="btn" data-act="restore" data-key="r${x.id}" aria-label="${esc(t('restoreLabel', { title: x.title }))}">${esc(W.restore)}</button></li>`).join('')}</ul>` : emptyHtml(W.emptyDismissed)}`;
+}
+// 一時的に開いたものを戻す。絞り込み中は、結果が隠れないように全部開いておく
+function resetFold() { fold.reset(); if (filter.length) ['rest', 'today', 'approxPast', 'week', 'later', 'noDue'].forEach(k => fold.show(k)); }
+function setView(v) { view = v; resetFold(); $('#main').scrollTop = 0; render(); }
+
+/* ========== タグの絞り込み ========== */
+function renderTree() {
+  const pool = inView();
+  const walk = prefix => {
+    const lv = prefix.length; if (lv > 3) return '';
+    const names = [...new Set(pool.filter(x => starts(x.tag, prefix) && x.tag[lv]).map(x => x.tag[lv]))];
+    if (starts(filter, prefix) && filter[lv] && !names.includes(filter[lv])) names.push(filter[lv]); // 選択中は0件でも残す
+    const order = n => (lv === 0 ? CATEGORIES.indexOf(n) : lv === 1 ? companyOrder(n) : 0);
+    names.sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'ja'));
+    return names.map(n => {
+      const path = [...prefix, n], key = esc(keyOf(path)), kids = pool.some(x => starts(x.tag, path) && x.tag[lv + 1]), open = !!treeOpen.get(keyOf(path));
+      const on = keyOf(filter) === keyOf(path), color = lv === 1 || lv === 2 ? pathColor(path) : undefined;
+      return `<li><div class="node${on ? ' is-on' : ''}"><button type="button" class="pick lv${lv}" data-path="${key}" data-key="p${key}" aria-pressed="${on}">
+        ${color !== undefined && color !== null ? `<span class="sw${colorClass(color)}"></span>` : ''}<span class="nm">${esc(n)}</span><span class="n">${pool.filter(x => starts(x.tag, path)).length}</span></button>
+        ${kids ? `<button type="button" class="tog" data-tog="${key}" data-key="t${key}" aria-expanded="${open}" aria-label="${esc(t(open ? 'collapse' : 'expand', { title: n }))}">${CHEV}</button>` : '<span class="gap"></span>'}</div>
+        ${kids && open ? `<ul>${walk(path)}</ul>` : ''}</li>`;
+    }).join('');
+  };
+  const body = walk([]);
+  $('#tree').innerHTML = `<ul><li><div class="node${filter.length ? '' : ' is-on'}"><button type="button" class="pick lv0" data-path="[]" data-key="p" aria-pressed="${!filter.length}">
+    <span class="nm">${esc(W.allTags)}</span><span class="n">${pool.length}</span></button><span class="gap"></span></div></li>${body}</ul>${body ? '' : `<p class="none">${esc(W.tagsEmpty)}</p>`}`;
+  $('#showResult').textContent = t('showResult', { n: shown().length });
+}
+function setFilter(p) {
+  filter = p; resetFold();
+  for (let i = 1; i < p.length; i++) treeOpen.set(keyOf(p.slice(0, i)), true);
+  $('#main').scrollTop = 0; render();
+}
+
+/* ========== 完了・タスクではない・今日へ の切り替え ========== */
+const taps = window.PARTS.createTapGuard();
+let spot = [0, 0]; // 今押した位置
+const saved = new Set(); // 保存が済み、描き直しを待っている番号
+function settle() { saved.forEach(id => taps.settle(id)); saved.clear(); }
+// 変更を保存し、行を薄くしてから一覧を描き直す。change: 保存する内容, back: 取り消しで保存する内容
+async function change(id, changeTo, back, message, focusKind) {
+  const x = find(id), el = $(`.row[data-id="${id}"]`);
+  if (!x || el?.classList.contains('leaving')) return;
+  const keys = $$('.row').map(r => +r.dataset.id), at = keys.indexOf(id), next = keys[at + 1] ?? keys[at - 1];
+  const key = focusKind + id, hadFocus = document.activeElement?.dataset?.key === key;
+  if (el) {
+    if ('done' in changeTo) { el.classList.toggle('is-done', changeTo.done); $('.check', el)?.setAttribute('aria-checked', changeTo.done); }
+    el.classList.add('leaving');
+  }
+  taps.press(id, spot);
+  try {
+    await patch(id, changeTo);
+  } catch (err) {
+    taps.release(id); render(); toast(err.message, x.title);
+    return;
+  }
+  saved.add(id); clearTimeout(renderTimer);
+  const draw = () => render(hadFocus && document.activeElement?.dataset?.key === key && next ? focusKind + next : undefined);
+  // 「今日へ」は、上の「今日やる」が1行増えるので、見ている場所を保つ
+  renderTimer = setTimeout(() => { keepPlace(draw, 'today' in changeTo, id); settle(); }, 320);
+  toast(message, x.title, async () => {
+    clearTimeout(renderTimer); taps.release(id); settle();
+    try { reveal(await patch(id, back), focusKind); } catch (err) { render(); toast(err.message, x.title); }
+  });
+}
+function toggle(id) {
+  const x = find(id);
+  return change(id, { done: !x.done }, x.done ? { done: true, doneAt: x.doneAt } : { done: false }, x.done ? W.toastOpen : W.toastDone, 'c');
+}
+const dismiss = id => change(id, { dismissed: true }, { dismissed: false }, W.toastDismissed, 'o');
+const restore = id => change(id, { dismissed: false }, { dismissed: true }, W.toastRestored, 'r');
+
+async function toToday(id) {
+  await change(id, { today: true }, { today: false }, W.toastToday, 'n');
+  if (selected === id && !draft) drawRead();
+}
+
+// 元に戻したもの・保存したものを、見える場所に出す
+function reveal(x, k) {
+  if (view !== 'dismissed' && shown().includes(x)) {
+    const s = sections().find(y => y.items.includes(x));
+    if (!s.open) fold.show(s.k);
+    if (view === 'open' && s.k !== 'todayList') fold.show('rest');
+  }
+  render(k + x.id);
+  const el = $(`.row[data-id="${x.id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.classList.add('flash'); }
+}
+function toast(msg, sub, undo) {
+  undoFn = undo || null;
+  $('#toastArea').innerHTML = `<div class="toast"><p>${esc(msg)}${sub ? `<small>${esc(sub)}</small>` : ''}</p>${undo ? `<button type="button" data-act="undo">${esc(W.undo)}</button>` : ''}</div>`;
+  armToast();
+}
+function armToast() {
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if ($('.toast:hover') || $('#toastArea').contains(document.activeElement)) armToast(); else hideToast();
+  }, 7000);
+}
+function hideToast() { clearTimeout(toastTimer); $('#toastArea').innerHTML = ''; undoFn = null; }
+function undo() { const f = undoFn; hideToast(); if (f) f(); }
+
+/* ========== 詳細 ========== */
+const dirty = () => !!draft && (JSON.stringify(draft) !== JSON.stringify(original) || !!$('#fDue')?.validity.badInput);
+function guard(fn) { if (dirty()) { pending = fn; drawFoot(); $('#detailFoot button').focus(); } else fn(); }
+function openDetail(id) {
+  const x = find(id);
+  selected = id; pending = null; conflict = null;
+  if (!x.seen) { x.seen = true; patch(id, { seen: true }).catch(() => {}); } // 次に開いた時も新着にしない
+  draft = null; opener = 'o' + id; readHtml = ''; todaySaid = ''; consultSaid.delete(id);
+  drawRead(); render();
+  $('#detail').classList.add('is-open'); modal();
+  if (phone.matches) hideToast(); // 下のボタンに重なるため
+  if (phone.matches) $('#detail .icon').focus({ preventScroll: true });
+  $(`.row[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+const awayHtml = `<div class="away"><button type="button" class="btn" data-act="dismissSel" aria-describedby="awayHint">${esc(W.dismiss)}</button><span id="awayHint">${esc(W.dismissHint)}</span></div>`;
+const infoHtml = x => `${x.source ? `<dt>${esc(W.source)}</dt><dd>${esc(x.source)}</dd>` : ''}<dt>${esc(W.added)}</dt><dd>${esc(t('dateFull', parts(localDay(x.createdAt))))}</dd>`;
+// 相談。押した後の知らせは、読む画面のボタンの下に出す（細い画面では、下のお知らせがボタンに重なるため）
+const consulting = new Map(), consultSaid = new Map(); // 番号 → 待っている間の言葉 / 結果の言葉
+const CONSULT_SAYS = { opened: 'consultOpened', resumed: 'consultOpened', failed: 'consultFailed', openFailed: 'consultOpenFailed' };
+function consultHtml(x) {
+  if (x.done) return '';
+  const state = x.consult?.state, wait = consulting.get(x.id) || (state === 'starting' ? W.consultStarting : '');
+  const stuck = state === 'lost' ? W.consultLost : state === 'unknown' ? W.consultUnknown : '';
+  const said = wait ? '' : consultSaid.get(x.id) || stuck;
+  const label = wait || (stuck ? W.consultNew : state === 'open' ? W.consultResume : W.consult);
+  return `<div class="consult"><button type="button" class="btn" data-act="consult"${wait ? ' aria-disabled="true"' : ''}>${esc(label)}</button>${
+    said ? `<p role="alert">${esc(said)}</p>` : state || wait ? '' : `<p>${esc(W.consultHint)}</p>`}</div>`;
+}
+// 今日やるに入れる／外す。期限で自動で入ったものは外せない
+let todaySaid = '', todayBusy = false;
+function todayHtml(x) {
+  if (x.done) return '';
+  const fixed = dueNow(x), said = todaySaid || (fixed ? W.todayFixed : '');
+  return `<div class="consult"><button type="button" class="btn" data-act="todaySel"${fixed ? ' aria-disabled="true"' : ''}>${esc(fixed || x.todayBy ? W.unpickToday : W.pickToday)}</button>${
+    said ? `<p${todaySaid ? ' role="alert"' : ''}>${esc(said)}</p>` : ''}</div>`;
+}
+async function todaySel() {
+  const id = selected, x = find(id);
+  if (dueNow(x) || todayBusy) return;
+  todayBusy = true; todaySaid = '';
+  try { await patch(id, { today: !x.todayBy }); } catch (err) { if (selected === id) todaySaid = err.message; }
+  todayBusy = false;
+  keepPlace(render, $('#main').scrollTop > 0, id);
+  if (selected === id && !draft) drawRead();
+}
+async function consult() {
+  const id = selected, x = find(id), state = x.consult?.state;
+  if (consulting.has(id) || state === 'starting') return;
+  const show = () => { if (selected === id && !draft) drawRead(); };
+  consulting.set(id, state === 'open' ? W.consultResuming : W.consultStarting);
+  consultSaid.delete(id); show();
+  let said = '';
+  try {
+    const { result, task } = await api(`/api/tasks/${id}/consult`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh: state === 'lost' || state === 'unknown' }),
+    });
+    // 待つ間も自動の読み直しは続ける。結果を入れる時だけ、古い内容で上書きされないようにする
+    await refresher.write(async () => { tasks = tasks.map(y => (y.id === id ? task : y)); });
+    said = W[CONSULT_SAYS[result]] || '';
+  } catch (err) {
+    said = err.message;
+    refresher.run();
+  }
+  consulting.delete(id);
+  if (selected === id && !draft) { if (said) consultSaid.set(id, said); show(); }
+  else toast(said || { lost: W.consultLost, unknown: W.consultUnknown }[find(id)?.consult?.state] || W.consultStarting, x.title);
+}
+// まず読む画面。中身が変わった時だけ描き直す（自動の読み直しで、読んでいる場所や選んだ文字が動かないように）
+function drawRead() {
+  const x = find(selected), html = `<div class="form read">
+    <div class="ph"><h2 id="detailTitle">${esc(W.detail)}</h2><button type="button" class="icon" data-act="closeDetail" aria-label="${esc(W.close)}">${X}</button></div>
+    <div class="body" tabindex="-1">
+      <h3 class="rt">${esc(x.title)}</h3>
+      <p class="note${x.note ? '' : ' no'}">${esc(x.note || W.noNote)}</p>
+      ${consultHtml(x)}
+      ${todayHtml(x)}
+      <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${pathHtml(x.tag)}</dd>${infoHtml(x)}</dl>
+      ${awayHtml}
+    </div><div class="foot"><button type="button" class="btn" data-act="edit">${esc(W.edit)}</button><button type="button" class="btn pri" data-act="toggleSel">${esc(x.done ? W.toOpen : W.check)}</button></div></div>`;
+  if (html === readHtml) return;
+  const top = $('#detail .read .body')?.scrollTop || 0, act = $('#detail').contains(document.activeElement) && document.activeElement.dataset.act;
+  $('#detail').innerHTML = readHtml = html;
+  $('#detail .body').scrollTop = top;
+  if (act) $(`#detail [data-act="${act}"]`)?.focus({ preventScroll: true });
+}
+// 編集をやめて、読む画面に戻る
+function backToRead() {
+  draft = null; pending = null; conflict = null; readHtml = '';
+  drawRead(); $('#detail [data-act=edit]').focus({ preventScroll: true });
+}
+function startEdit() {
+  const x = find(selected), note = x.note || '', approx = !!x.dueApprox;
+  pending = null; conflict = null; approxTouched = false;
+  draft = { title: x.title, note, due: x.due || '', approx, tag: [0, 1, 2, 3].map(i => x.tag[i] || ''), fresh: [false, false, false, false] };
+  original = structuredClone(draft); base = { title: x.title, note, due: x.due, dueApprox: approx, tag: x.tag };
+  $('#detail').innerHTML = `<form class="form" id="form" novalidate>
+    <div class="ph"><h2 id="detailTitle">${esc(W.detail)}</h2><button type="button" class="icon" data-act="closeDetail" aria-label="${esc(W.close)}">${X}</button></div>
+    <div class="body">
+      <button type="button" class="state${x.done ? ' is-done' : ''}" data-act="toggleSel" role="checkbox" aria-checked="${x.done}"><span class="check">${CHECK}</span>${esc(W.check)}</button>
+      <div><label class="lb" for="fTitle">${esc(W.fieldTitle)}</label><textarea class="in" id="fTitle" rows="1" maxlength="200" aria-describedby="eTitle">${esc(x.title)}</textarea><p class="err" id="eTitle" role="alert"></p></div>
+      <div class="f"><label class="lb" for="fNote">${esc(W.note)}</label><textarea class="in area" id="fNote" rows="4" aria-describedby="eNote">${esc('\n' + note)}</textarea><p class="err" id="eNote" role="alert"></p></div>
+      <div class="f"><label class="lb" for="fDue">${esc(W.fieldDue)}</label><div class="duel"><input class="in" type="date" id="fDue" max="9999-12-31" value="${esc(draft.due)}" aria-describedby="eDue"><button type="button" class="btn" data-act="clearDue">${esc(W.clearDue)}</button></div><label class="ck"><input type="checkbox" id="fApprox">${esc(W.approx)}<small>${esc(W.approxHint)}</small></label><p class="err" id="eDue" role="alert"></p></div>
+      <div class="f" role="group" aria-label="${esc(W.tags)}"><span class="lb">${esc(W.tags)}</span><div id="levels"></div><p class="err" id="eTag" role="alert"></p></div>
+      <dl class="info">${infoHtml(x)}</dl>
+      ${awayHtml}
+    </div><div class="foot" id="detailFoot"></div></form>`;
+  drawLevels(); drawFoot(); drawApprox(); grow();
+  if (phone.matches) hideToast();
+  $('#detail .icon').focus({ preventScroll: true });
+}
+function drawApprox() { const a = $('#fApprox'); a.disabled = !draft.due; a.checked = draft.approx; }
+function closeDetail(back = true) {
+  selected = null; draft = null; pending = null; conflict = null;
+  $('#detail').classList.remove('is-open'); modal();
+  if (!phone.matches) $('#detail').innerHTML = '';
+  if (back) render(opener);
+}
+function grow() {
+  const body = $('#detail .body'), top = body?.scrollTop;
+  for (const a of $$('#fTitle,#fNote')) { a.style.height = 'auto'; a.style.height = a.scrollHeight + 2 + 'px'; }
+  if (body) body.scrollTop = top; // 高さを測り直す間に動いた分を戻す
+}
+// 重なった項目の最新の値。選ぶ前に見えるようにする
+function conflictHtml() {
+  const x = conflict.task, now = { title: [W.fieldTitle, x.title], note: [W.note, x.note || W.noNote], due: [W.fieldDue, dueFull(x)], tag: [W.tags, x.tag.join(' › ')] };
+  return `<p id="conflictMsg" role="alert" tabindex="-1">${esc(W.conflict)}</p>${conflict.fields.map(f =>
+    `<p class="now">${esc(t('conflictNow', { name: now[f][0], value: now[f][1] }))}</p>`).join('')}
+    <button type="button" class="btn" data-act="showLatest">${esc(W.showLatest)}</button><button type="button" class="btn" data-act="saveMine">${esc(W.saveMine)}</button>`;
+}
+// 重なった項目と、触っていない項目を最新にする。ほかの項目の入力は、未保存のまま残す
+function showLatest() {
+  const mine = draft, start = original, startBase = base, clashed = conflict.fields;
+  const edited = { title: mine.title !== start.title, note: mine.note !== start.note, due: mine.due !== start.due || mine.approx !== start.approx, tag: keyOf([mine.tag, mine.fresh]) !== keyOf([start.tag, start.fresh]) };
+  const touched = approxTouched;
+  startEdit();
+  for (const f of Object.keys(edited)) {
+    if (!edited[f] || clashed.includes(f)) continue;
+    draft[f] = mine[f]; base[f] = startBase[f];
+    if (f === 'tag') draft.fresh = mine.fresh;
+    if (f === 'due') { draft.approx = mine.approx; base.dueApprox = startBase.dueApprox; approxTouched = touched; }
+  }
+  $('#fTitle').value = draft.title; $('#fNote').value = draft.note; $('#fDue').value = draft.due;
+  drawLevels(); drawApprox(); grow();
+  $('#fTitle').focus({ preventScroll: true });
+}
+function drawFoot(error) {
+  $('#detailFoot').innerHTML = pending
+    ? `<p role="alert">${esc(W.unsaved)}</p><button type="button" class="btn pri" data-act="keep">${esc(W.keepEditing)}</button><button type="button" class="btn" data-act="discard">${esc(W.discard)}</button>`
+    : conflict ? conflictHtml()
+    : `${error ? `<p role="alert">${esc(error)}</p>` : ''}<button type="button" class="btn" data-act="cancel">${esc(W.cancel)}</button><button type="button" class="btn pri" data-act="save">${esc(W.save)}</button>`;
+}
+const optionsFor = i => [...new Set([
+  ...active().filter(x => draft.tag.slice(0, i).every((v, j) => x.tag[j] === v) && x.tag[i]).map(x => x.tag[i]),
+  ...(draft.tag[i] && !draft.fresh[i] ? [draft.tag[i]] : []),
+])];
+function drawLevels() {
+  $('#levels').innerHTML = W.levels.map((name, i) => {
+    const opts = i === 0 ? CATEGORIES : optionsFor(i), v = draft.tag[i], off = i > 1 && !draft.tag[i - 1];
+    return `<div class="lv"><label class="lb" for="lv${i}">${esc(name)}</label><select class="in" id="lv${i}" data-lv="${i}"${off ? ' disabled' : ''}>
+      ${i ? `<option value="">${esc(W.none)}</option>` : ''}${opts.map(o => `<option value="=${esc(o)}"${!draft.fresh[i] && o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+      ${i ? `<option value="+"${draft.fresh[i] ? ' selected' : ''}>${esc(W.newName)}</option>` : ''}</select>
+      ${draft.fresh[i] ? `<input class="in nw" data-nw="${i}" value="${esc(v)}" maxlength="40" aria-label="${esc(t('newNameLabel', { title: name }))}"><p class="err" data-enw="${i}" role="alert"></p>` : ''}</div>`;
+  }).join('');
+}
+async function save() {
+  if (busy) return;
+  const title = draft.title.replace(/\s+/g, ' ').trim();
+  $$('#detail .err').forEach(e => { e.textContent = ''; });
+  if (!title) { $('#eTitle').textContent = W.errTitle; $('#fTitle').focus(); return; }
+  const note = draft.note.replace(/[^\S\n]+$/gm, '').replace(/^\n+|\n+$/g, ''); // src/tags.js の cleanNote と同じ
+  if (note.length > MAX_NOTE) { $('#eNote').textContent = t('errNote', { max: MAX_NOTE, n: note.length }); $('#fNote').focus(); return; }
+  if ($('#fDue').validity.badInput) { $('#eDue').textContent = W.errDate; $('#fDue').focus(); return; }
+  const tag = draft.tag.map(s => s.trim()), miss = draft.fresh.findIndex((f, i) => f && !tag[i]);
+  if (miss > -1) { $(`[data-enw="${miss}"]`).textContent = W.errName; $(`[data-nw="${miss}"]`).focus(); return; }
+  if (tag[0] === '仕事' && !tag[1]) { $('#eTag').textContent = W.errCompany; $('#lv1').focus(); return; }
+
+  // 直した項目だけ送る（開いている間に、秘書ボットが直した別の項目を上書きしない）
+  const edit = {};
+  if (title !== base.title) edit.title = title;
+  if (note !== base.note) edit.note = note;
+  const approx = draft.approx && !!draft.due;
+  if ((draft.due || null) !== base.due || approx !== base.dueApprox) { edit.due = draft.due || null; edit.dueApprox = approx; }
+  if (keyOf(tag.filter(Boolean)) !== keyOf(base.tag)) edit.tag = tag.filter(Boolean);
+  const id = selected;
+  let x = find(id);
+  if (Object.keys(edit).length) {
+    busy = true;
+    try { x = await patch(id, { ...edit, base }); } catch (err) {
+      conflict = err.conflict || null;
+      if (conflict) conflict.fields = [...new Set(conflict.fields.map(f => (f === 'dueApprox' ? 'due' : f)))]; // 期限と目安は1組
+      if (conflict) { tasks = tasks.map(y => (y.id === id ? conflict.task : y)); render(); } // 一覧は最新に。入力はそのまま残す
+      drawFoot(err.message); $('#conflictMsg')?.focus();
+      return;
+    } finally { busy = false; }
+  }
+  if (selected === id) closeDetail(false);
+  reveal(x, 'o'); toast(W.toastSaved, x.title);
+}
+
+/* ========== スマホの下から出る画面 ========== */
+function modal() {
+  const d = phone.matches && $('#detail').classList.contains('is-open'), s = phone.matches && $('#side').classList.contains('is-open');
+  $('#scrim').classList.toggle('is-open', d || s); $('#main').inert = d || s;
+  for (const [el, on] of [[$('#detail'), d], [$('#side'), s]]) {
+    if (on) { el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); } else { el.removeAttribute('role'); el.removeAttribute('aria-modal'); }
+  }
+}
+function openSide() { hideToast(); $('#side').classList.add('is-open'); modal(); $('#side .close').focus({ preventScroll: true }); }
+function closeSide(back = true) { $('#side').classList.remove('is-open'); modal(); if (back) $('#tagbtn').focus(); }
+phone.addEventListener('change', () => { $('#side').classList.remove('is-open'); modal(); grow(); });
+
+/* ========== 明るさ ========== */
+function labelTheme() {
+  const text = window.THEME.get() === 'dark' ? W.toLight : W.toDark;
+  $('#theme').setAttribute('aria-label', text); $('#theme').title = text;
+}
+
+/* ========== 操作 ========== */
+async function openBig() {
+  let out = {};
+  try { out = await HOST.open('tasks'); } catch { /* 下で知らせる */ }
+  if (out.opened === 'browser') toast(W.openedBrowser); else if (!out.opened) toast(W.openFailed);
+}
+if (HOST?.open) {
+  $('#theme').insertAdjacentHTML('beforebegin', `<button type="button" class="icon big" data-act="openBig" aria-label="${esc(W.openBig)}" title="${esc(W.openBig)}"><svg viewBox="0 0 18 18"><path d="M10.500 3H15v4.500M15 3l-6 6M7.500 4H4.500A1.500 1.500 0 0 0 3 5.500v8A1.500 1.500 0 0 0 4.500 15h8a1.500 1.500 0 0 0 1.500-1.500V10.500"/></svg></button>`);
+}
+const acts = {
+  openBig, consult: () => { consult(); }, todaySel: () => { todaySel(); },
+  toToday: b => { toToday(+b.closest('.row').dataset.id); },
+  openSide, closeSide: () => closeSide(), undo, clear: () => setFilter([]),
+  theme: () => { window.THEME.set(window.THEME.get() === 'dark' ? 'light' : 'dark'); labelTheme(); },
+  closeDetail: () => guard(() => closeDetail()), cancel: backToRead, edit: startEdit, save: () => save(),
+  keep: () => { pending = null; drawFoot(); $('#fTitle').focus(); },
+  discard: () => { const f = pending; draft = null; pending = null; f(); },
+  showLatest,
+  // 見えている最新の値を確かめた上で保存する。その間にまた変わっていれば、もう一度知らせる
+  saveMine: () => { conflict.fields.forEach(f => { base[f] = conflict.task[f]; if (f === 'due') base.dueApprox = conflict.task.dueApprox; }); conflict = null; drawFoot(); save(); },
+  clearDue: () => { $('#fDue').value = ''; draft.due = ''; draft.approx = false; drawApprox(); $('#eDue').textContent = ''; },
+  toggleSel: () => { const id = selected; guard(() => { closeDetail(); toggle(id); }); },
+  dismissSel: () => { const id = selected; guard(() => { closeDetail(); dismiss(id); }); },
+  restore: b => restore(+b.closest('.row').dataset.id),
+  showDismissed: () => guard(() => { if (selected !== null) closeDetail(false); filter = []; setView('dismissed'); $('[data-key=back]').focus({ preventScroll: true }); }),
+  leaveDismissed: () => { filter = []; setView('open'); },
+};
+document.addEventListener('click', e => {
+  if (e.target.id === 'scrim') return $('#detail').classList.contains('is-open') ? acts.closeDetail() : closeSide();
+  const b = e.target.closest('button'); if (busy) return;
+  const box = b?.getBoundingClientRect();
+  spot = e.detail || !box ? [e.clientX, e.clientY] : [box.x + box.width / 2, box.y + box.height / 2]; // キーで押した時は、ボタンの真ん中
+  if (e.target.closest('#list') && taps.blocks(spot)) return;
+  if (!b) { // 行のすき間を押しても、丸のほかなら詳細を開く
+    const r = e.target.closest('#list .row:not(.gonerow,.leaving)'), n = +r?.dataset.id;
+    if (r && selected !== n) guard(() => openDetail(n));
+    return;
+  }
+  const d = b.dataset, id = +b.closest('.row')?.dataset.id;
+  if (d.act) acts[d.act](b);
+  else if (d.view) setView(d.view);
+  else if (d.fold) { fold.set(d.fold, b.getAttribute('aria-expanded') !== 'true'); render('s' + d.fold); }
+  else if (d.tog) { treeOpen.set(d.tog, !treeOpen.get(d.tog)); render('t' + d.tog); }
+  else if (d.path !== undefined) setFilter(JSON.parse(d.path));
+  else if (b.classList.contains('check')) { if (selected === id) acts.toggleSel(); else toggle(id); }
+  else if (b.classList.contains('open') && selected !== id && !b.closest('.leaving')) guard(() => openDetail(id));
+});
+document.addEventListener('submit', e => e.preventDefault()); // 保存はボタンと Enter から。Orca の中では submit が届かないことがある
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.id === 'fTitle') { draft.title = el.value; grow(); }
+  if (el.id === 'fNote') { draft.note = el.value; grow(); }
+  if (el.id === 'fApprox') { draft.approx = el.checked; approxTouched = true; }
+  if (el.id === 'fDue') { // 日付を直したら、決まった期限とみなす。目安を自分で選んだ後は、それに従う
+    draft.due = el.value;
+    if (!draft.due || !approxTouched) draft.approx = false;
+    drawApprox();
+  }
+  if (el.dataset.nw) draft.tag[el.dataset.nw] = el.value;
+});
+document.addEventListener('change', e => {
+  const i = +e.target.dataset.lv; if (Number.isNaN(i)) return;
+  const v = e.target.value; draft.fresh[i] = v === '+'; draft.tag[i] = v[0] === '=' ? v.slice(1) : '';
+  for (let j = i + 1; j < 4; j++) { draft.tag[j] = ''; draft.fresh[j] = false; } // 上の階層を変えたら、下は選び直す
+  drawLevels(); (draft.fresh[i] ? $(`[data-nw="${i}"]`) : $('#lv' + i)).focus();
+});
+document.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  const a = document.activeElement;
+  if (e.key === 'Enter' && a.id === 'fTitle') return e.preventDefault();
+  if (e.key === 'Enter' && a.matches('#form input:not([type=checkbox])')) { e.preventDefault(); if (!pending && !conflict && !busy) save(); return; }
+  if (e.key === 'Escape') {
+    if (pending) acts.keep(); else if (draft) guard(backToRead); else if ($('#detail').classList.contains('is-open')) acts.closeDetail(); else if ($('#side').classList.contains('is-open')) closeSide();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undoFn && !a.matches('input,textarea')) { e.preventDefault(); return undo(); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { // 上下キーで一覧とタグを移動
+    const set = a.matches('.check,.open,.secbtn,.add') ? $$(a.matches('.check') ? '#list .check' : a.matches('.add') ? '#list .add' : '#list .secbtn,#list .open') : a.matches('.pick') ? $$('.pick') : null;
+    if (set) { e.preventDefault(); set[set.indexOf(a) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus(); }
+  }
+  if (e.key === 'Tab') { // 下から出た画面の中だけを回る
+    const box = $('[aria-modal]'); if (!box) return;
+    const f = $$('button,input,select,textarea', box).filter(x => !x.disabled && x.offsetParent), first = f[0], last = f.at(-1);
+    if (e.shiftKey && a === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+  }
+});
+
+$$('[data-t]').forEach(el => { el.textContent = W[el.dataset.t]; });
+$$('[data-label]').forEach(el => el.setAttribute('aria-label', W[el.dataset.label]));
+$('#side').setAttribute('aria-labelledby', 'sideTitle');
+labelTheme();
+addEventListener('pointerdown', () => { pressing = true; }, true);
+for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, () => { setTimeout(() => { pressing = false; }); }, true);
+refresher.run();
+addEventListener('focus', () => refresher.run());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresher.run(); });
+
+})();
