@@ -2,7 +2,7 @@
 .setup h1{font-size:24px;margin:0 0 16px}
 .setup ol{padding-left:1.4em;margin:0 0 20px}
 .setup li{margin-bottom:10px}
-.setup a{color:inherit;font-weight:600;text-underline-offset:4px}
+.setup a{color:var(--link);font-weight:600;text-underline-offset:4px}
 .setup .btn{width:100%;margin-top:12px}
 .setup p{font-size:13px;color:var(--sub)}
 .big{display:none!important}

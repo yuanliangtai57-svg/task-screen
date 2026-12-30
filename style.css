@@ -1,30 +1,34 @@
 
-/* ---- 色。最初はダーク。明るい画面は data-theme="light"（theme.js が付ける） ---- */
+/* ---- 色。Orca の「濃紺と紫」に合わせる。最初はダーク。明るい画面は data-theme="light"（theme.js が付ける） ----
+   紫（--pri と --sel-line）は、選択中の枠と主なボタンの面だけ。濃紺の上の文字には使わない（読みにくい） */
 :root{
   color-scheme:dark;
-  --ink:#ebebeb; --sub:#a6a6a6; --line:#2e2e2e; --line2:#484848; --ring:#858585;
-  --side:#202020; --hover:#262626; --sel:#313131; --press:#3a3a3a; --paper:#191919; --field:#212121; --off:#8f8f8f;
-  --pri:#ebebeb; --pri-hover:#fff; --on-pri:#191919;
-  --toast:#3a3a3a; --toast-sub:#c4c4c4; --scrim:#000a; --shadow:#0008;
-  --cb0:#333; --ct0:#cfcfcf;
-  --arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a6a6a6' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
+  --ink:#fff; --sub:#9ba0af; --line:#2b3044; --line2:#3a3f52; --ring:#7f859a; --link:#e08ad9;
+  --band:#0a0f1e; --side:#171b2c; --hover:#222638; --press:#2e3348; --paper:#161b29; --card:#1b2030; --field:#1b2030; --off:#8e93a4;
+  --sel:#2a2146; --sel-line:#8c1fc6; --tab:#2a1f4a; --focus:#c07af0;
+  --pri:#8c1fc6; --pri-hover:#9d35d6; --on-pri:#fff;
+  --toast:#2a2f45; --toast-sub:#c3c7d4; --scrim:#050812b3; --shadow:#0009;
+  --cb0:#2f354b; --ct0:#d0d4e0;
+  --arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%239ba0af' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
 }
 :root[data-theme=light]{
   color-scheme:light;
-  --ink:#1f1f1f; --sub:#686868; --line:#ebebeb; --line2:#d4d4d4; --ring:#8f8f8f;
-  --side:#f8f8f8; --hover:#f3f3f3; --sel:#e9e9e9; --press:#e2e2e2; --paper:#fff; --field:#fff; --off:#6f6f6f;
-  --pri:#1f1f1f; --pri-hover:#3b3b3b; --on-pri:#fff;
-  --toast:#1f1f1f; --toast-sub:#c4c4c4; --scrim:#0006; --shadow:#0003;
-  --cb0:#ededed; --ct0:#4f4f4f;
-  --arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23686868' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
+  --ink:#1a1f36; --sub:#596079; --line:#e3e5f0; --line2:#c9cde0; --ring:#7a819b; --link:#9a2a92;
+  --band:#e6e8f3; --side:#f0f1f9; --hover:#eceef8; --press:#dfe2f0; --paper:#f7f8fd; --card:#fff; --field:#fff; --off:#666d85;
+  --sel:#f0e6fa; --sel-line:#8c1fc6; --tab:#fff; --focus:#8c1fc6;
+  --pri:#8c1fc6; --pri-hover:#7618a9; --on-pri:#fff;
+  --toast:#1b2030; --toast-sub:#c3c7d4; --scrim:#0a0f1e66; --shadow:#1a1f3633;
+  --cb0:#e6e8f2; --ct0:#454c66;
+  --arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23596079' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
 }
+:root{--r:12px;--r2:10px} /* 角丸。カードと、その中・ボタン・入力欄 */
 /* 案件ごとの色（番号は保存してあり、いつ開いても同じ）。0〜7 は控えめ、8〜15 は同じ色の濃いほう */
-.c0{--cb:#1d3347;--ct:#a3cdf0}
+.c0{--cb:#1f4060;--ct:#a3cdf0}
 .c1{--cb:#472d1c;--ct:#f2b78e}
 .c2{--cb:#1f3a28;--ct:#a2d6b1}
 .c3{--cb:#46242f;--ct:#f0adc3}
 .c4{--cb:#40341a;--ct:#e6cb83}
-.c5{--cb:#33294a;--ct:#cbb6f2}
+.c5{--cb:#46376f;--ct:#d3c1f5}
 .c6{--cb:#1a3a3a;--ct:#93d5d2}
 .c7{--cb:#482825;--ct:#f2aea6}
 .c8{--cb:#235895;--ct:#e0ecfb}
@@ -54,6 +58,7 @@
 :root{--foot:env(safe-area-inset-bottom,0px)} /* iPhone の下の棒に、ボタンが重ならないようにする */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+html{scrollbar-color:var(--line2) transparent}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);background:var(--paper);color:var(--ink);
   font:15px/1.55 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",Meiryo,system-ui,sans-serif;-webkit-text-size-adjust:100%}
@@ -62,19 +67,19 @@ button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
 h1,h2,p,ul,dl,dd{margin:0;padding:0}
 ul{list-style:none}
 :focus{outline:none}
-:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:6px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r2)}
 svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
 /* ---- アプリ全体 ---- */
 .app{flex:1;min-height:0;position:relative;overflow:hidden;overflow:clip;background:var(--paper);display:flex;}
 .side{flex:none;width:264px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .main{flex:1;min-width:0;overflow-y:auto;overflow-anchor:none;container-type:inline-size;scroll-padding:100px 0 90px}
-.detail{flex:none;width:384px;border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--paper)}
+.detail{flex:none;width:384px;border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--side)}
 .detail:not(.is-open){display:none}
 .scrim{display:none}
 .col{max-width:860px;margin:0 auto;padding:0 32px calc(96px + var(--foot))}
 
-.notice{flex:none;padding:8px 16px;font-size:13px;text-align:center;background:var(--sel);border-bottom:1px solid var(--line2)}
+.notice{flex:none;padding:8px 16px;font-size:13px;text-align:center;background:var(--hover);border-bottom:1px solid var(--line2)}
 .notice:empty{display:none}
 
 /* ---- 上の部分 ---- */
@@ -89,21 +94,24 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 [data-theme=dark] .theme .moon{display:none}
 .newcount{font-size:13px;display:flex;align-items:center;gap:7px;padding-bottom:4px}
 .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
-.bar{display:flex;align-items:center;border-bottom:1px solid var(--line);padding-left:2px}
-.tab{height:44px;padding:0 10px;color:var(--sub);position:relative;white-space:nowrap}
+.bar{display:flex;align-items:center;gap:4px;padding:4px;background:var(--band);border:1px solid var(--line);border-radius:var(--r)}
+.tab{height:44px;padding:0 14px;border-radius:9px;color:var(--sub);position:relative;white-space:nowrap}
 .tab span{font-size:13px;margin-left:5px;font-variant-numeric:tabular-nums}
-.tab[aria-pressed=true]{color:var(--ink);font-weight:600}
-.tab[aria-pressed=true]::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--ink)}
-.tagbtn{display:none;margin-left:auto;height:44px;padding:0 10px;align-items:center;gap:7px}
+@media (hover:hover){.tab:hover{color:var(--ink)}}
+.tab[aria-pressed=true]{color:var(--ink);font-weight:600;background:var(--tab)}
+.tagbtn{display:none;margin-left:auto;height:44px;padding:0 10px;align-items:center;gap:7px;border-radius:9px}
 .filter{display:flex;align-items:center;gap:4px;padding:8px 0 0 12px}
 .path{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;font-size:13px}
 
 /* ---- 見出しと一覧 ---- */
 .sec{margin-top:14px}
 .sec h2,.sec h3{font:inherit;margin:0;position:sticky;top:0;background:var(--paper);z-index:1}
-.secbtn{width:100%;height:44px;display:flex;align-items:center;gap:8px;padding-left:12px;border-radius:6px;font-size:14px;font-weight:600}
-@media (hover:hover){.secbtn:hover{background:var(--hover)}}
+.secbtn{width:100%;height:44px;display:flex;align-items:center;gap:8px;padding-left:12px;border-radius:var(--r2);font-size:14px;font-weight:600}
+@media (hover:hover){.secbtn:hover,.rest>h2 .secbtn:hover{background:var(--press)}}
 .secbtn .n{font-weight:400;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
+/* 行のまとまりを1枚のカードにする */
+.sec ul,.gonehead+ul{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;overflow:clip}
+.sec .row:last-child,.gonehead+ul .row:last-child{border-bottom-color:transparent}
 /* 今日やる。開け閉めはなく、行を少し大きくする */
 .todayList h2{height:44px;display:flex;align-items:center;gap:8px;padding-left:12px;font-size:15px;font-weight:600}
 .todayList h2 .n{font-weight:400;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
@@ -111,9 +119,9 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .todayList .ttl .dot{top:9px}
 .todayList .ring{width:26px;height:26px}
 .todayList .open{min-height:68px;padding-top:14px;padding-bottom:14px}
-.hint{padding:14px 12px 18px;color:var(--sub);border-bottom:1px solid var(--line)}
+.hint{padding:16px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
 .rest{margin-top:22px}
-.rest>h2 .secbtn{background:var(--side);height:48px}
+.rest>h2 .secbtn{background:var(--hover);height:48px}
 .rest .sec{margin-top:8px}
 .rest .sec h3{top:48px}
 .chev{flex:none;width:16px;height:16px;color:var(--sub);transition:transform .15s}
@@ -121,7 +129,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .row{display:flex;align-items:stretch;border-bottom:1px solid var(--line);border-radius:0;transition:opacity .25s,background .15s}
 @media (hover:hover){.row:hover{background:var(--hover)}}
 .row:active{background:var(--hover)}
-.row.is-sel{background:var(--sel)}
+.row.is-sel{background:var(--sel);box-shadow:inset 0 0 0 1px var(--sel-line);border-radius:var(--r2);border-bottom-color:transparent}
 .row.flash{animation:flash 1.4s}
 @keyframes flash{0%,40%{background:var(--sel)}}
 .row.leaving{opacity:.35}
@@ -138,12 +146,12 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .ttl .dot{position:absolute;left:0;top:8px}
 .is-done .ttl{color:var(--sub)}
 .add{flex:none;min-width:58px;min-height:44px;padding:0 4px 0 0;display:grid;place-items:center;font-size:13px;white-space:nowrap}
-.add span{padding:5px 8px;border:1px solid var(--line2);border-radius:6px}
-.add:hover span{border-color:var(--ink)}
+.add span{padding:5px 8px;border:1px solid var(--line2);border-radius:8px}
+.add:hover span{border-color:var(--ring);background:var(--press)}
 .meta{flex:none;display:flex;align-items:center;gap:12px;max-width:100%}
 .due{width:104px;text-align:right;font-size:13px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
 .due.late{color:var(--ink);font-weight:700}
-.chip{display:inline-flex;min-width:0;max-width:240px;padding:1px 8px;border-radius:4px;font-size:12.5px;line-height:21px;white-space:nowrap;background:var(--cb,var(--cb0));color:var(--ct,var(--ct0))}
+.chip{display:inline-flex;min-width:0;max-width:240px;padding:1px 8px;border-radius:6px;font-size:12.5px;line-height:21px;white-space:nowrap;background:var(--cb,var(--cb0));color:var(--ct,var(--ct0))}
 .chip span{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .chip .co{flex:0 1 auto;min-width:0;white-space:pre} /* 狭い時は会社名だけを縮め、案件名を残す */
 @container (max-width:640px){
@@ -168,40 +176,40 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 /* ---- タグの一覧 ---- */
 .ph{flex:none;display:flex;align-items:center;justify-content:space-between;min-height:56px;padding:6px 6px 6px 20px}
 .ph h2{font-size:14px;font-weight:600}
-.icon{width:44px;height:44px;display:grid;place-items:center;border-radius:6px;color:var(--sub);flex:none}
+.icon{width:44px;height:44px;display:grid;place-items:center;border-radius:var(--r2);color:var(--sub);flex:none}
 .icon:hover{background:var(--hover);color:var(--ink)}
 .icon svg{width:18px;height:18px}
 .side .icon.close{display:none}
 .tree{flex:1;overflow-y:auto;padding:0 8px 16px}
-.node{display:flex;border-radius:6px}
+.node{display:flex;border-radius:var(--r2)}
 .node:hover{background:var(--hover)}
-.node.is-on{background:var(--sel);font-weight:600}
+.node.is-on{background:var(--sel);box-shadow:inset 0 0 0 1px var(--sel-line);font-weight:600}
 .pick{flex:1;min-width:0;min-height:44px;display:flex;align-items:center;gap:8px;padding:6px 4px 6px 12px;font-size:14px;line-height:1.35}
 .lv1{padding-left:28px}.lv2{padding-left:44px}.lv3{padding-left:60px}
 .pick .nm{min-width:0;overflow-wrap:anywhere}
 .pick .n{margin-left:auto;font-size:12.5px;font-weight:400;color:var(--sub);font-variant-numeric:tabular-nums}
 .sw{flex:none;width:12px;height:12px;border-radius:3px;background:var(--cb);border:1px solid var(--ct)}
-.tog{flex:none;width:44px;min-height:44px;display:grid;place-items:center;border-radius:6px}
+.tog{flex:none;width:44px;min-height:44px;display:grid;place-items:center;border-radius:var(--r2)}
 .tog:hover{background:var(--press)}
 .gap{flex:none;width:44px}
 .none{padding:8px 12px;color:var(--sub);font-size:13px}
 .foot{flex:none;display:flex;flex-wrap:wrap;gap:8px;padding:12px 20px calc(12px + var(--foot));border-top:1px solid var(--line)}
 .side .foot{display:none}
-.btn{min-height:44px;padding:0 18px;border:1px solid var(--line2);border-radius:7px;text-align:center;background:var(--field)}
+.btn{min-height:44px;padding:0 18px;border:1px solid var(--line2);border-radius:var(--r2);text-align:center;background:var(--field)}
 .btn:hover{background:var(--hover)}
 .btn.pri{background:var(--pri);border-color:var(--pri);color:var(--on-pri);font-weight:600}
-.btn.pri:hover{background:var(--pri-hover)}
+.btn.pri:hover{background:var(--pri-hover);border-color:var(--pri-hover)}
 .btn:focus-visible{outline-offset:2px}
 
 /* ---- 詳細 ---- */
 .form{flex:1;min-height:0;display:flex;flex-direction:column}
 .body{flex:1;overflow-y:auto;padding:0 20px 20px}
-.state{display:flex;align-items:center;margin:0 0 8px -11px;padding-right:12px;border-radius:6px}
+.state{display:flex;align-items:center;margin:0 0 8px -11px;padding-right:12px;border-radius:var(--r2)}
 .state:hover{background:var(--hover)}
 .f{margin-top:16px}
 .lb{display:block;font-size:13px;color:var(--sub);margin-bottom:5px}
-.in{width:100%;min-height:44px;padding:9px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--field)}
-.in:focus{outline:2px solid var(--ink);outline-offset:-1px;border-radius:7px}
+.in{width:100%;min-height:44px;padding:9px 11px;border:1px solid var(--line2);border-radius:var(--r2);background:var(--field)}
+.in:focus{outline:2px solid var(--focus);outline-offset:-1px;border-radius:var(--r2)}
 textarea.in{display:block;resize:none;overflow:hidden;font-size:16px;font-weight:600;line-height:1.5}
 .duel{display:flex;gap:8px}
 .duel .in{flex:1;min-width:0}
@@ -243,7 +251,7 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
 
 /* ---- タスクではないもの ---- */
 .gone{margin-top:28px;padding-left:2px}
-.gone button{min-height:44px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--sub)}
+.gone button{min-height:44px;padding:0 10px;border-radius:var(--r2);font-size:13px;color:var(--sub)}
 .gone button:hover{color:var(--ink);background:var(--hover)}
 .gonehead{display:flex;align-items:center;gap:4px;padding:14px 0 6px}
 .gonehead h2{font-size:16px;font-weight:600}
@@ -258,10 +266,10 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
 
 /* ---- お知らせ ---- */
 .toast{position:absolute;z-index:30;left:50%;bottom:calc(24px + var(--foot));transform:translateX(-50%);width:max-content;max-width:min(460px,calc(100% - 24px));
-  display:flex;align-items:center;gap:8px;min-height:52px;padding:4px 6px 4px 18px;background:var(--toast);color:#fff;border-radius:9px;box-shadow:0 6px 24px var(--shadow)}
+  display:flex;align-items:center;gap:8px;min-height:52px;padding:4px 6px 4px 18px;background:var(--toast);color:#fff;border:1px solid #ffffff26;border-radius:var(--r);box-shadow:0 6px 24px var(--shadow)}
 .toast p{min-width:0;font-size:14px;padding:7px 10px 7px 0}
 .toast small{display:block;color:var(--toast-sub);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.toast button{flex:none;height:44px;padding:0 12px;font-weight:600;font-size:14px;border-radius:6px;text-decoration:underline;text-underline-offset:4px}
+.toast button{flex:none;height:44px;padding:0 12px;font-weight:600;font-size:14px;color:#e08ad9;border-radius:var(--r2);text-decoration:underline;text-underline-offset:4px}
 .toast button:hover{background:#ffffff1c}
 .toast :focus-visible{outline-color:#fff}
 
@@ -269,7 +277,7 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
 @media (max-width:1079px){
   .tagbtn{display:flex}
   .side,.detail,.detail:not(.is-open){display:flex;position:absolute;z-index:20;left:0;right:0;bottom:0;width:auto;max-width:640px;margin:0 auto;max-height:92%;
-    background:var(--paper);border:0;border-radius:16px 16px 0 0;transform:translateY(100%);visibility:hidden;transition:transform .24s ease,visibility 0s .24s}
+    background:var(--side);border:0;border-top:1px solid var(--line2);border-radius:16px 16px 0 0;transform:translateY(100%);visibility:hidden;transition:transform .24s ease,visibility 0s .24s}
   .side.is-open,.detail.is-open{transform:none;visibility:visible;transition:transform .24s ease;box-shadow:0 -4px 30px var(--shadow)}
   .side{height:78%}
   .side .icon.close{display:grid}
@@ -302,7 +310,7 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
   .big{margin-right:0}
 }
 @media (max-width:290px){
-  .tab{padding:0 8px}
+  .tab{padding:0 6px}
   .tagbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .open{padding-right:6px}
   .memo{display:none}
