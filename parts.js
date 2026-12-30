@@ -63,8 +63,8 @@
   const SOON = 2000; // 操作の途中で見送った時
 
   // 自動の読み直し。get: 読む, apply: 画面に入れる, blocked: 今は入れられない, visible: 見えているか,
-  // trouble: 読めなかった時はエラー、読めた時は null を渡す
-  function createRefresher({ get, apply, blocked, visible, trouble, later = setTimeout, cancel = clearTimeout }) {
+  // trouble: 読めなかった時はエラー、読めた時は null を渡す, every: 次に読むまでの長さ
+  function createRefresher({ get, apply, blocked, visible, trouble, every = () => EVERY, later = setTimeout, cancel = clearTimeout }) {
     let loading = false, writing = 0, changes = 0, timer;
     const schedule = (ms) => { cancel(timer); timer = later(() => (visible() ? run() : schedule(EVERY)), ms); };
 
@@ -79,7 +79,7 @@
         trouble(null);
         // 読んでいる間に操作があった時は、古い内容で上書きしない
         if (writing || before !== changes || blocked()) next = SOON;
-        else apply(data);
+        else { apply(data); next = every(); }
       } catch (err) {
         trouble(err);
         next = RETRY;

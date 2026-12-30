@@ -18,6 +18,40 @@ window.WORDS = {
   todayFixed: '期限が今日か過ぎているため、外せません',
   toastToday: '今日やるに入れました',
 
+  // 追加 ※
+  add: '追加',
+  addLabel: '追加したいこと',
+  addPlaceholder: '思いついたまま書いてください',
+  addHint: 'Windowsキー＋H を押すと、声でも入れられます', // パソコン
+  addHintTouch: 'キーボードのマイクを押すと、声でも入れられます', // スマホ
+  addSend: '送る',
+  addSent: '送りました。案ができたらここに出ます',
+  errAdd: '文章を入れてください',
+  errAddLong: '文章は{max}文字までです（今は{n}文字）',
+  reqSearching: '調べています',
+  reqWaiting: 'パソコンが動いたら調べます', // スマホで、パソコンがまだ受け取っていない時
+  reqStalled: '止まっているようです',
+  reqUnknown: '調べ始めたか分かりません。待っても案が出ない時は、もう一度調べてください',
+  reqNoLaunch: '調べ始められませんでした。Orca が起動しているか確認してください',
+  reqFailed: '調べられませんでした',
+  reqAsking: '教えてください',
+  reqReady: 'こういうことですか？',
+  reqSame: 'もうあるようです：{title}',
+  reqAccept: '入れる',
+  reqAcceptLabel: '入れる：{title}', // 読み上げ用
+  reqAdding: 'パソコンが動いたら入ります', // スマホだけ
+  reqDrop: 'やめる',
+  reqDropLabel: 'やめる：{title}', // 読み上げ用
+  reqRevise: '違う所を伝える',
+  reqReviseLabel: '違う所',
+  reqAnswer: '答える',
+  reqAnswerLabel: '答え',
+  reqRetry: 'もう一度調べる',
+  reqSend: '送って、もう一度調べる',
+  toastAdded: 'タスクに入れました',
+  toastExisting: '同じタスクが、もう入っています',
+  toastDropped: 'やめました',
+
   // 期限の見出し
   today: '今日',
   week: '7日以内',

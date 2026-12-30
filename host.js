@@ -41,6 +41,24 @@
     return out.map(x => settle(x, today));
   }
 
+  // 追加の受付にも、送った頼みごとを先に反映する。waiting: パソコンがまだ受け取っていない印
+  function mergeRequests(requests, waiting) {
+    let out = requests;
+    for (const { id: token, at, request: r } of waiting) {
+      if (!r) continue;
+      if (r.action === 'create') {
+        out = [{ id: `w${token}`, text: r.body.text, state: 'searching', round: 1, launch: 'starting', stalled: false, message: '', createdAt: at, proposals: [], waiting: true }, ...out];
+      } else if (r.action === 'cancel') out = out.filter(x => x.id !== r.id);
+      else out = out.map(x => {
+        if (x.id !== r.id) return x;
+        if (r.action === 'accept') return { ...x, proposals: x.proposals.map(p => (p.key === r.body.key ? { ...p, adding: true } : p)) };
+        if (r.action === 'drop') return { ...x, proposals: x.proposals.filter(p => p.key !== r.body.key) };
+        return x.round === r.body.round ? { ...x, state: 'searching', stalled: false, message: '', proposals: [], waiting: true } : x;
+      }).filter(x => x.state !== 'ready' || x.proposals.length);
+    }
+    return out;
+  }
+
   // まだパソコンの返事を待っているもの
   const isWaiting = (item, reply) => !reply || !!(item.consult && reply.doing);
   // 端末に残しておくもの。返事が済んだものは1日、待っているものとだめだったものは30日
@@ -51,7 +69,7 @@
 
   const encode = value => btoa(Array.from(new TextEncoder().encode(JSON.stringify(value)), b => String.fromCharCode(b)).join(''));
 
-  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, encode, localToday, isWaiting, isKept }; return; }
+  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, mergeRequests, encode, localToday, isWaiting, isKept }; return; }
 
   /* ========== ここから画面のある所だけ ========== */
   const W = root.WORDS, $ = s => document.querySelector(s);
@@ -60,6 +78,7 @@
     consultStarting: '相談役を呼んでいます（1分ほど）',
     consultResuming: '相談役に頼んでいます',
     consultFailed: '相談を始められませんでした。パソコンの Orca を確認してください',
+    reqNoLaunch: '調べ始められませんでした。パソコンの Orca を確認してください',
     stopped: 'つながりません。電波を確認してください',
     errNetwork: 'つながりません。電波を確認してください',
   });
@@ -84,14 +103,23 @@
   // 置き場所が公開に変わっていたら、読むのも送るのも止める
   const checkPrivate = async options => { if ((await call('', options)).private !== true) throw shown('タスクの置き場所が公開になっているため、止めました'); };
   const load = async options => { [snap] = await Promise.all([call('/contents/app.json', { raw: true, ...options }), checkPrivate(options)]); };
-  const ask = async (task, body) => {
+  const send = async (body, title, token) => {
     await checkPrivate();
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
-    const item = { v: 1, id, task, at: new Date().toISOString(), ...body };
+    const id = token || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
+    const item = { v: 1, id, at: new Date().toISOString(), ...body };
     await call(`/issues/${snap.inbox}/comments`, { method: 'POST', body: JSON.stringify({ body: encode(item) }) });
-    sent.push({ ...item, title: snap.tasks.find(x => x.id === task)?.title || '' });
+    if (!sent.some(i => i.id === id)) sent.push({ ...item, title });
     saveSent();
   };
+  const ask = (task, body) => send({ task, ...body }, snap.tasks.find(x => x.id === task)?.title || '');
+  // 追加の受付への頼み。合い言葉は画面が決めるので、送り直しても受付は1つだけ
+  async function request(action, id, body) {
+    if (!snap.requests) throw shown('パソコンのアプリが古いため、まだ使えません');
+    const old = snap.requests.find(x => x.id === id);
+    const title = (old?.proposals.find(p => p.key === body.key)?.title || body.text || old?.text || '').slice(0, 30);
+    const { token, ...rest } = body;
+    await send({ request: { action, id, body: rest } }, title, token);
+  }
 
   function state() {
     const now = Date.now(), done = new Map(snap.applied.map(a => [a.id, a]));
@@ -104,7 +132,7 @@
     say(failed ? `「${failed.title}」: ${done.get(failed.id).error}（押すと消えます）`
       : slow ? `パソコンが止まっているようです。${slow}件の変更は、次に動いた時に入ります` : '', failed);
     const today = localToday();
-    return { today, tasks: merge(snap.tasks, waiting, today) };
+    return { today, tasks: merge(snap.tasks, waiting, today), requests: mergeRequests(snap.requests ?? [], waiting) };
   }
 
   function say(text, failed) {
@@ -119,6 +147,11 @@
     async fetch(url, options = {}) {
       try {
         if (url === '/api/state') { await load({ signal: options.signal }); return answer(200, state()); }
+        const add = /^\/api\/requests(?:\/(\d+)\/(accept|drop|revise|retry|cancel))?$/.exec(url);
+        if (add) {
+          await request(add[2] || 'create', add[1] && +add[1], JSON.parse(options.body));
+          return answer(200, { requests: state().requests });
+        }
         const [, id, talk] = /^\/api\/tasks\/(\d+)(\/consult)?$/.exec(url);
         const body = JSON.parse(options.body);
         await ask(+id, talk ? { consult: { fresh: body.fresh === true } } : { change: body });

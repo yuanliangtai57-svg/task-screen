@@ -95,15 +95,17 @@ const refresher = window.PARTS.createRefresher({
   apply: refresh,
   blocked: () => pressing || !!$('.leaving'),
   visible: () => !document.hidden,
+  every: () => (requests.some(r => r.state === 'searching') ? 15000 : window.PARTS.EVERY), // 案を待っている間は、早めに読む
   trouble: err => { const text = err ? (err.offline ? W.stopped : err.message) : ''; if ($('#notice').textContent !== text) $('#notice').textContent = text; },
 });
 function refresh(data) {
-  if (data.today === today && JSON.stringify(data.tasks) === JSON.stringify(tasks)) return;
+  if (data.today === today && JSON.stringify(data.tasks) === JSON.stringify(tasks)) return setRequests(data.requests);
   keepPlace(() => {
     today = data.today; tasks = data.tasks;
     $('#date').textContent = t('todayLine', parts(today));
     render();
   }, $('#main').scrollTop > 0);
+  setRequests(data.requests);
   if (selected !== null && !draft && find(selected)) drawRead();
   // 編集中の入力はそのまま。完了の印だけ、今の状態に合わせる（押した時に逆の動きにならないように）
   const x = selected !== null && find(selected), state = $('#detail .state');
@@ -118,6 +120,145 @@ function keepPlace(draw, on = true, moved) {
     const el = $(`.row[data-id="${id}"]`, main);
     if (el) { main.scrollTop += el.getBoundingClientRect().top - rect.top; break; }
   }
+}
+
+/* ========== 追加 ========== */
+// 文章を送ると、裏で調べた案がカードで出る。「入れる」を押した時だけタスクになる
+let requests = [], requestsHtml = '';
+const ADD_KEY = 'taskapp-add', store = () => HOST?.storage ?? localStorage;
+// 書きかけ。閉じても、読み込み直しても残す。token は、送り直しても受付が1つになるための合い言葉
+const writing = (() => {
+  let old = {};
+  try { old = JSON.parse(store().getItem(ADD_KEY)) || {}; } catch { /* 読めない時は空から */ }
+  const text = v => (typeof v === 'string' ? v : '');
+  return { text: text(old.text), token: text(old.token), id: Number.isInteger(old.id) ? old.id : null, extra: text(old.extra) }; // id と extra は「違う所を伝える」の分
+})();
+function keepWriting() { try { store().setItem(ADD_KEY, JSON.stringify(writing)); } catch { /* 覚えられないだけで、送ることはできる */ } }
+const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+const addHint = () => (matchMedia('(pointer:coarse)').matches ? W.addHintTouch : W.addHint);
+const reqBusy = new Set(); // 返事を待っている受付
+let sending = false;
+
+// 入力欄の下に出す言葉。だめな時だけ返す
+function badText(text) {
+  const n = text.trim().length;
+  return !n ? W.errAdd : n > MAX_NOTE ? t('errAddLong', { max: MAX_NOTE, n }) : '';
+}
+function openAdd() {
+  if ($('#addBox').firstChild) return closeAdd();
+  $('#addBox').innerHTML = `<div class="ask"><label class="lb" for="addText">${esc(W.addLabel)}</label>
+    <textarea class="in area" id="addText" rows="4" placeholder="${esc(W.addPlaceholder)}" aria-describedby="addHint eAdd"></textarea>
+    <p class="tip" id="addHint">${esc(addHint())}</p><p class="err" id="eAdd" role="alert"></p>
+    <div class="acts"><button type="button" class="btn pri" data-act="sendAdd">${esc(W.addSend)}</button><button type="button" class="btn" data-act="closeAdd">${esc(W.close)}</button></div></div>`;
+  $('#addText').value = writing.text;
+  $('#addbtn').setAttribute('aria-expanded', 'true');
+  $('#main').scrollTop = 0; $('#addText').focus({ preventScroll: true });
+}
+function closeAdd() { $('#addBox').innerHTML = ''; $('#addbtn').setAttribute('aria-expanded', 'false'); $('#addbtn').focus({ preventScroll: true }); }
+async function post(url, body) {
+  try {
+    return await refresher.write(async () => {
+      const out = await api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      requests = out.requests;
+      if (out.task) tasks = find(out.task.id) ? tasks.map(x => (x.id === out.task.id ? out.task : x)) : [...tasks, out.task];
+      return out;
+    });
+  } finally { refresher.run(); }
+}
+async function sendAdd() {
+  if (sending) return;
+  const area = $('#addText'), text = area.value, bad = badText(text);
+  $('#eAdd').textContent = bad;
+  if (bad) return area.focus();
+  if (!writing.token) { writing.token = newToken(); keepWriting(); }
+  const sent = writing.token;
+  sending = true; area.readOnly = true; $('[data-act=sendAdd]').setAttribute('aria-disabled', 'true');
+  try {
+    await post('/api/requests', { token: sent, text });
+    Object.assign(writing, { text: '', token: '' }); keepWriting();
+    if ($('#addText')) closeAdd();
+    drawRequests(true); toast(W.addSent);
+  } catch (err) {
+    if ($('#eAdd')) $('#eAdd').textContent = err.message; else toast(err.message);
+  } finally {
+    sending = false;
+    const now = $('#addText');
+    if (now) { now.readOnly = false; now.value = writing.text; $('[data-act=sendAdd]').removeAttribute('aria-disabled'); }
+  }
+}
+
+function setRequests(next) {
+  requests = Array.isArray(next) ? next : [];
+  keepPlace(() => drawRequests(), $('#main').scrollTop > 0);
+}
+// 書いている途中は描き直さない（文字の変換が切れるため）。次の読み直しか、操作の後に描く
+function drawRequests(force) {
+  if (!today && !force) return;
+  const html = requests.map(requestHtml).join(''), a = document.activeElement;
+  if (html === requestsHtml || (!force && a?.id === 'reqText')) return;
+  const key = a?.closest('#requests') && a.dataset.key;
+  $('#requests').innerHTML = requestsHtml = html;
+  if ($('#reqText')) $('#reqText').value = writing.extra;
+  if (key) $(`#requests [data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+function requestHtml(r) {
+  const off = reqBusy.has(r.id) ? ' aria-disabled="true"' : '';
+  const button = (act, label, { pri, key = '', aria } = {}) =>
+    `<button type="button" class="btn${pri ? ' pri' : ''}" data-act="${act}" data-pick="${esc(key)}" data-key="q${r.id}-${act}-${esc(key)}"${aria ? ` aria-label="${esc(aria)}"` : ''}${off}>${esc(label)}</button>`;
+  const head = `<p class="said">${esc(r.text)}</p>`;
+  if (r.waiting) return `<section class="ask small" data-req="${r.id}"><h2>${esc(W.reqWaiting)}</h2>${head}</section>`;
+  const open = writing.id === r.id && r.state !== 'searching', say = r.state === 'ready' ? W.reqRevise : W.reqAnswer;
+  const form = open ? `<label class="lb" for="reqText">${esc(r.state === 'asking' ? W.reqAnswerLabel : W.reqReviseLabel)}</label><textarea class="in area" id="reqText" data-key="q${r.id}-text" rows="3" aria-describedby="reqHint eReq"></textarea>
+    <p class="tip" id="reqHint">${esc(addHint())}</p><p class="err" id="eReq" role="alert"></p>
+    <div class="acts">${button('sendRevise', W.reqSend, { pri: true })}${button('closeRevise', W.close)}</div>` : '';
+  if (r.state === 'searching') {
+    const stuck = r.stalled || r.launch === 'unknown';
+    return `<section class="ask small" data-req="${r.id}"><h2>${esc(r.stalled ? W.reqStalled : stuck ? W.reqUnknown : W.reqSearching)}</h2>${head}
+      <div class="acts">${stuck ? button('retryReq', W.reqRetry) : ''}${button('cancelReq', W.reqDrop)}</div></section>`;
+  }
+  if (r.state !== 'ready') {
+    const asking = r.state === 'asking';
+    return `<section class="ask" data-req="${r.id}"><h2>${esc(asking ? W.reqAsking : r.launch === 'failed' ? W.reqNoLaunch : W.reqFailed)}</h2>${r.message ? `<p class="note">${esc(r.message)}</p>` : ''}${head}
+      ${form || `<div class="acts">${asking ? button('openRevise', say, { pri: true }) : button('retryReq', W.reqRetry, { pri: true })}${button('cancelReq', W.reqDrop)}</div>`}</section>`;
+  }
+  const cards = r.proposals.map(p => `<article class="plan"><h3>${esc(p.title)}</h3>
+    ${p.sameAs ? `<p class="same">${esc(t('reqSame', { title: p.sameAs.title }))}</p>` : ''}
+    <p class="line">${pathHtml(p.tag)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
+    ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+    ${p.adding ? `<p class="tip">${esc(W.reqAdding)}</p>` : open ? '' : `<div class="acts">${button('acceptReq', W.reqAccept, { pri: true, key: p.key, aria: t('reqAcceptLabel', { title: p.title }) })}${
+      r.proposals.length === 1 ? button('openRevise', say) : ''}${button('dropReq', W.reqDrop, { key: p.key, aria: t('reqDropLabel', { title: p.title }) })}</div>`}</article>`).join('');
+  return `<section class="ask" data-req="${r.id}"><h2>${esc(W.reqReady)}</h2>${head}${cards}${form || (r.proposals.length > 1 ? `<div class="acts">${button('openRevise', say)}</div>` : '')}</section>`;
+}
+const reqOf = b => requests.find(r => String(r.id) === b.closest('[data-req]').dataset.req);
+// 受付への頼みを1つ送る。返事が来るまで、その受付のボタンは押せない
+async function askReq(r, action, body, done) {
+  if (reqBusy.has(r.id)) return;
+  reqBusy.add(r.id); drawRequests(true);
+  const mark = `q${r.id}`; taps.press(mark, spot); // 押した位置に上がってきた別のボタンや行を、続けて押さないようにする
+  let out, error;
+  try { out = await post(`/api/requests/${r.id}/${action}`, body); } catch (err) { error = err; }
+  reqBusy.delete(r.id);
+  if (error) { taps.release(mark); drawRequests(true); if ($('#eReq')) $('#eReq').textContent = error.message; else toast(error.message); return; }
+  taps.settle(mark); done(out); drawRequests(true);
+}
+function openRevise(b) {
+  const r = reqOf(b);
+  if (writing.id !== r.id) Object.assign(writing, { id: r.id, extra: '' });
+  keepWriting(); drawRequests(true); $('#reqText').focus({ preventScroll: true });
+}
+function sendRevise(b) {
+  const r = reqOf(b), text = $('#reqText').value, bad = badText(text);
+  $('#eReq').textContent = bad;
+  if (bad) return $('#reqText').focus();
+  askReq(r, 'revise', { round: r.round, text }, () => { Object.assign(writing, { id: null, extra: '' }); keepWriting(); toast(W.addSent); });
+}
+function acceptReq(b) {
+  const r = reqOf(b), p = r.proposals.find(x => x.key === b.dataset.pick);
+  askReq(r, 'accept', { key: p.key }, out => {
+    if (!out.task) return toast(W.reqAdding, p.title); // スマホでは、パソコンが受け取ってから入る
+    keepPlace(render, $('#main').scrollTop > 0);
+    toast(out.created ? W.toastAdded : W.toastExisting, out.task.title);
+  });
 }
 
 /* ========== 一覧 ========== */
@@ -533,6 +674,11 @@ if (HOST?.open) {
   $('#theme').insertAdjacentHTML('beforebegin', `<button type="button" class="icon big" data-act="openBig" aria-label="${esc(W.openBig)}" title="${esc(W.openBig)}"><svg viewBox="0 0 18 18"><path d="M10.500 3H15v4.500M15 3l-6 6M7.500 4H4.500A1.500 1.500 0 0 0 3 5.500v8A1.500 1.500 0 0 0 4.500 15h8a1.500 1.500 0 0 0 1.500-1.500V10.500"/></svg></button>`);
 }
 const acts = {
+  openAdd, closeAdd, sendAdd: () => { sendAdd(); }, openRevise, sendRevise, acceptReq,
+  closeRevise: () => { writing.id = null; keepWriting(); drawRequests(true); },
+  retryReq: b => { const r = reqOf(b); askReq(r, 'retry', { round: r.round }, () => {}); },
+  dropReq: b => { askReq(reqOf(b), 'drop', { key: b.dataset.pick }, () => toast(W.toastDropped)); },
+  cancelReq: b => { askReq(reqOf(b), 'cancel', {}, () => toast(W.toastDropped)); },
   openBig, consult: () => { consult(); }, todaySel: () => { todaySel(); },
   toToday: b => { toToday(+b.closest('.row').dataset.id); },
   openSide, closeSide: () => closeSide(), undo, clear: () => setFilter([]),
@@ -555,7 +701,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (busy) return;
   const box = b?.getBoundingClientRect();
   spot = e.detail || !box ? [e.clientX, e.clientY] : [box.x + box.width / 2, box.y + box.height / 2]; // キーで押した時は、ボタンの真ん中
-  if (e.target.closest('#list') && taps.blocks(spot)) return;
+  if (e.target.closest('#list,#requests') && taps.blocks(spot)) return;
   if (!b) { // 行のすき間を押しても、丸のほかなら詳細を開く
     const r = e.target.closest('#list .row:not(.gonerow,.leaving)'), n = +r?.dataset.id;
     if (r && selected !== n) guard(() => openDetail(n));
@@ -573,6 +719,8 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => e.preventDefault()); // 保存はボタンと Enter から。Orca の中では submit が届かないことがある
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.id === 'addText') { writing.text = el.value; writing.token = ''; keepWriting(); $('#eAdd').textContent = ''; }
+  if (el.id === 'reqText') { writing.extra = el.value; keepWriting(); $('#eReq').textContent = ''; }
   if (el.id === 'fTitle') { draft.title = el.value; grow(); }
   if (el.id === 'fNote') { draft.note = el.value; grow(); }
   if (el.id === 'fApprox') { draft.approx = el.checked; approxTouched = true; }
@@ -595,6 +743,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && a.id === 'fTitle') return e.preventDefault();
   if (e.key === 'Enter' && a.matches('#form input:not([type=checkbox])')) { e.preventDefault(); if (!pending && !conflict && !busy) save(); return; }
   if (e.key === 'Escape') {
+    if (a.id === 'addText') return closeAdd();
+    if (a.id === 'reqText') return acts.closeRevise();
     if (pending) acts.keep(); else if (draft) guard(backToRead); else if ($('#detail').classList.contains('is-open')) acts.closeDetail(); else if ($('#side').classList.contains('is-open')) closeSide();
     return;
   }
