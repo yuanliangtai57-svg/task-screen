@@ -79,6 +79,8 @@
     consultResuming: '相談役に頼んでいます',
     consultFailed: '相談を始められませんでした。パソコンの Orca を確認してください',
     reqNoLaunch: '調べ始められませんでした。パソコンの Orca を確認してください',
+    addHint: 'Windowsキー＋H を押すと、声でも入れられます。書いた文は、非公開のGitHubを通ってパソコンに届きます',
+    addHintTouch: 'キーボードのマイクを押すと、声でも入れられます。書いた文は、非公開のGitHubを通ってパソコンに届きます',
     stopped: 'つながりません。電波を確認してください',
     errNetwork: 'つながりません。電波を確認してください',
   });
@@ -102,7 +104,7 @@
 
   // 置き場所が公開に変わっていたら、読むのも送るのも止める
   const checkPrivate = async options => { if ((await call('', options)).private !== true) throw shown('タスクの置き場所が公開になっているため、止めました'); };
-  const load = async options => { [snap] = await Promise.all([call('/contents/app.json', { raw: true, ...options }), checkPrivate(options)]); };
+  const load = async options => { await checkPrivate(options); snap = await call('/contents/app.json', { raw: true, ...options }); };
   const send = async (body, title, token) => {
     await checkPrivate();
     const id = token || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
