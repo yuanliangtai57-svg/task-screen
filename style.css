@@ -101,7 +101,28 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .tab[aria-pressed=true]{color:var(--ink);font-weight:600;background:var(--tab)}
 .tagbtn{display:none;margin-left:auto;height:44px;padding:0 10px;align-items:center;gap:7px;border-radius:9px}
 .addbtn{margin-left:auto;padding:0 16px;border-radius:9px;white-space:nowrap}
-.tagbtn+.addbtn{margin-left:auto}
+.pickbtn{margin-left:auto;padding:0 14px;border-radius:9px;white-space:nowrap}
+.tagbtn+.pickbtn,.pickbtn:not([hidden])+.addbtn{margin-left:0}
+@media (min-width:1080px){.tagbtn+.pickbtn{margin-left:auto}}
+/* 選んで相談。選ぶ印は四角にして、完了の丸と見分ける */
+.box{flex:none;align-self:center;width:44px;display:grid;place-items:center}
+.box .ring{border-radius:6px}
+.pickrow .open{text-align:left;gap:0}
+.pickrow .due{margin-left:14px}
+.pickrow [aria-checked=true] .ring{background:var(--pri);border-color:var(--pri);color:var(--on-pri)}
+.is-picking{display:flex;flex-direction:column}
+#pickBar{position:sticky;bottom:0;z-index:5;margin-top:auto} /* タスクが少なくても、欄の下の端に付ける */
+.main.is-picking .col{flex:none;width:100%;padding-bottom:24px}
+.pickbar{max-width:796px;margin:0 auto;padding:12px 16px calc(12px + var(--foot));display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:var(--side);border:1px solid var(--line2);border-bottom:0;border-radius:var(--r) var(--r) 0 0;box-shadow:0 -4px 24px var(--shadow)}
+.picktop{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.pickbar .topic textarea.in.area{max-height:96px}
+.pickbar .cnt{flex:1 1 220px;min-width:0;margin:0;font-size:14px;line-height:1.5}
+.pickbar .cnt span{display:block;font-size:13px;color:var(--sub);overflow-wrap:anywhere}
+.pickbar .acts{display:flex;gap:8px;margin-left:auto}
+.pickbar .btn{white-space:nowrap}
+.pickbar .btn[aria-disabled=true]{opacity:.5;cursor:default}
+.pickbar .hid{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-height:140px;overflow-y:auto}
+.pickbar .hid small{flex:1 0 100%;font-size:12.5px;color:var(--sub)}
 /* 追加の入力欄と、案のカード */
 .ask{margin-top:12px;padding:16px;background:var(--card);border:1px solid var(--line2);border-radius:var(--r);overflow-wrap:anywhere}
 .ask h2,.ask h3{margin:0;font-size:15px;font-weight:600}
@@ -197,7 +218,16 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .chip.press{min-height:28px;align-items:center}
 .chip.press:hover{text-decoration:underline}
 @media (pointer:coarse){.facet{min-height:44px;border-radius:22px}.chip.press{min-height:36px}}
+@container (max-width:400px){.tagbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}} /* 「追加」と同じ段に収める。字は読み上げに残る */
 @container (max-width:640px){
+  .bar{flex-wrap:wrap}
+  .tagbtn+.pickbtn:not([hidden]){order:1;flex:1 0 100%}
+  .pickbtn:not([hidden])+.addbtn{margin-left:0}
+  .pickrow .open{flex-direction:row;align-items:center;justify-content:flex-start}
+  .pickrow .txt{flex:1}
+  .pickbar .acts{flex:1 0 100%;margin:0}
+  .pickbar .acts .btn{padding:0 12px}
+  .pickbar .acts .pri{flex:1}
   .col{padding:0 8px calc(96px + var(--foot))}
   .head{padding-top:22px}
   .open{flex-direction:column;align-items:stretch;justify-content:center;gap:4px;min-height:64px;padding:10px 12px 10px 0}
@@ -283,6 +313,11 @@ select.in:disabled{background-color:var(--side);color:var(--off);opacity:1}
 .consult .btn{flex:none;max-width:100%;padding:0 14px;font-size:14px}
 .consult .btn[aria-disabled=true]{color:var(--off);background:none;cursor:default}
 .consult p{font-size:12.5px;line-height:1.5;color:var(--sub)}
+.topic{flex:1 0 100%;display:block;font-size:13px;color:var(--sub)}
+.topic[hidden]{display:none}
+.topic textarea.in.area{margin-top:6px;min-height:0;max-height:160px;overflow-y:auto;field-sizing:content;font-size:15px;line-height:1.55;color:var(--ink)}
+@media (max-width:1079px){.topic textarea.in.area{font-size:16px}}
+.consult.group p{flex:1 0 100%;font-size:13px;overflow-wrap:anywhere}
 .consult p[role=alert]{flex:1 0 100%;font-size:13px;color:var(--ink)}
 textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112px}
 .ck{display:flex;align-items:center;gap:9px;min-height:44px;width:max-content;max-width:100%}

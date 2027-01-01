@@ -46,6 +46,9 @@ function dueText(s, approx) {
 /* ========== 状態 ========== */
 // filter: 左の階層で選んだもの, facets: 選んだ札（大・中・小）。両方に合うものだけを出す
 let tasks = [], view = 'open', filter = [], facets = [], selected = null, draft = null, original = null, base = null, conflict = null, pending = null, opener = null, busy = false;
+let composing = false; // 日本語の変換の途中か
+document.addEventListener('compositionstart', () => { composing = true; });
+document.addEventListener('compositionend', () => { composing = false; });
 let approxTouched = false, readHtml = ''; // 目安を自分で切り替えたか、今出している読む画面
 const treeOpen = new Map(CATEGORIES.map(c => [keyOf([c]), true]));
 const fold = window.PARTS.createFold(() => HOST?.storage ?? localStorage);
@@ -105,6 +108,7 @@ const refresher = window.PARTS.createRefresher({
   trouble: err => { const text = err ? (err.offline ? W.stopped : err.message) : ''; if ($('#notice').textContent !== text) $('#notice').textContent = text; },
 });
 function refresh(data) {
+  (data.unsent || []).forEach(backTopic);
   if (data.today === today && JSON.stringify(data.tasks) === JSON.stringify(tasks)) return setRequests(data.requests);
   keepPlace(() => {
     today = data.today; tasks = data.tasks;
@@ -311,6 +315,7 @@ const memo = x => { const line = (x.note || '').split('\n').find(s => s.trim());
 const newDot = `<span class="dot" role="img" aria-label="${esc(W.newItem)}"></span>`;
 const isNew = x => !x.seen && !x.done;
 function row(x) {
+  if (picks) return pickRow(x);
   const due = x.done ? `<span class="due">${esc(t('dateDone', { date: md(localDay(x.doneAt)) }))}</span>`
     : `<span class="due${x.due && !x.dueApprox && diff(x.due) < 0 ? ' late' : ''}">${x.due ? esc(dueText(x.due, x.dueApprox)) : ''}</span>`;
   return `<li class="row${x.done ? ' is-done' : ''}${selected === x.id ? ' is-sel' : ''}" data-id="${x.id}">
@@ -321,6 +326,7 @@ function row(x) {
 function render(focusKey) {
   if (!today) return;
   focusKey = focusKey || document.activeElement?.dataset?.key;
+  if (picks) prunePicks();
   const cnt = d => active().filter(x => x.done === d && matches(x)).length;
   $$('.tab').forEach(b => {
     const d = b.dataset.view === 'done';
@@ -332,7 +338,7 @@ function render(focusKey) {
   $('#filter').innerHTML = narrowed() ? `<div class="filter">${filter.length ? pathHtml(filter) : ''}${facets.map(key => facetHtml(key, JSON.parse(key)[1], X, 'u')).join('')}
     <button type="button" class="icon" data-act="clear" data-key="clear" aria-label="${esc(W.clearFilter)}" title="${esc(W.clearFilter)}">${X}</button></div>` : '';
   $('#list').innerHTML = view === 'dismissed' ? dismissedHtml() : listHtml() + dismissedLink();
-  renderTree();
+  renderTree(); drawPick();
   if (focusKey) $(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
 }
 function listHtml() {
@@ -368,7 +374,7 @@ function dismissedHtml() {
 }
 // 一時的に開いたものを戻す。絞り込み中は、結果が隠れないように全部開いておく
 function resetFold() { fold.reset(); if (narrowed()) ['rest', 'today', 'approxPast', 'week', 'later', 'noDue'].forEach(k => fold.show(k)); }
-function setView(v) { view = v; resetFold(); $('#main').scrollTop = 0; render(); }
+function setView(v) { view = v; if (v !== 'open') endPick(); resetFold(); $('#main').scrollTop = 0; render(); }
 
 /* ========== タグの絞り込み ========== */
 // 札のボタン。押すと入れ切りする。end: 件数か、外す印
@@ -486,7 +492,7 @@ function openDetail(id) {
   const x = find(id);
   selected = id; pending = null; conflict = null;
   if (!x.seen) { x.seen = true; patch(id, { seen: true }).catch(() => {}); } // 次に開いた時も新着にしない
-  draft = null; opener = 'o' + id; readHtml = ''; todaySaid = ''; consultSaid.delete(id);
+  draft = null; opener = 'o' + id; readHtml = ''; todaySaid = ''; consultSaid.delete(id); groupSaid.clear();
   drawRead(); render();
   $('#detail').classList.add('is-open'); modal();
   if (phone.matches) hideToast(); // 下のボタンに重なるため
@@ -498,14 +504,138 @@ const infoHtml = x => `${x.source ? `<dt>${esc(W.source)}</dt><dd>${esc(x.source
 // 相談。押した後の知らせは、読む画面のボタンの下に出す（細い画面では、下のお知らせがボタンに重なるため）
 const consulting = new Map(), consultSaid = new Map(); // 番号 → 待っている間の言葉 / 結果の言葉
 const CONSULT_SAYS = { opened: 'consultOpened', resumed: 'consultOpened', failed: 'consultFailed', openFailed: 'consultOpenFailed' };
+// 相談したいこと。新しい会話を始める時だけ出す（続きの時は、会話に直接書ける）。書きかけは、送れるまで残す
+const topics = new Map(); // 番号か組か 'pick' → 書いた文
+const topicHtml = key => `<label class="topic">${esc(W.topicLabel)}<textarea class="in area" rows="2" maxlength="1000" data-topic="${key}" data-key="topic-${key}" placeholder="${esc(W.topicPlaceholder)}"></textarea></label>`;
+// スマホから送ったが、相談役に渡らなかった文を、欄に戻す（1つにつき1回）
+const backed = new Set();
+function backTopic({ id, key, topic }) {
+  if (backed.has(id)) return;
+  backed.add(id);
+  if (!topics.get(key)?.trim()) topics.set(key, topic);
+}
+const topicBody = text => (text?.trim() ? { topic: text.trim() } : {});
+// 前の会話が開いた時など。書いた文は渡っていないので、消さずに知らせる
+const notPassed = (topic, result, state) => topic && (state === 'open' || ['resumed', 'starting'].includes(result));
 function consultHtml(x) {
   if (x.done) return '';
   const state = x.consult?.state, wait = consulting.get(x.id) || (state === 'starting' ? W.consultStarting : '');
   const stuck = state === 'lost' ? W.consultLost : state === 'unknown' ? W.consultUnknown : '';
   const said = wait ? '' : consultSaid.get(x.id) || stuck;
   const label = wait || (stuck ? W.consultNew : state === 'open' ? W.consultResume : W.consult);
-  return `<div class="consult"><button type="button" class="btn" data-act="consult"${wait ? ' aria-disabled="true"' : ''}>${esc(label)}</button>${
-    said ? `<p role="alert">${esc(said)}</p>` : state || wait ? '' : `<p>${esc(W.consultHint)}</p>`}</div>`;
+  return groupsHtml(x, `<div class="consult"><button type="button" class="btn" data-act="consult"${wait ? ' aria-disabled="true"' : ''}>${esc(label)}</button>${
+    said ? `<p role="alert">${esc(said)}</p>` : state || wait ? '' : `<p>${esc(W.consultHint)}</p>`}${wait || (state === 'open' && !topics.get(x.id + '')) ? '' : topicHtml(x.id)}</div>`);
+}
+
+/* ========== 選んで、まとめて相談 ========== */
+// picks: 選んでいる番号。null なら、いつもの一覧。選んでいる間は、行のどこを押しても選ぶだけ（完了や詳細は動かない）
+const PICK_MIN = 2, PICK_MAX = 5; // src/consult.js と同じ
+let picks = null, pickSaid = '';
+const groupWait = new Map(), groupSaid = new Map(); // 組 → 待っている間の言葉 / 詳細に出す結果の言葉
+const groupKey = ids => [...ids].sort((a, b) => a - b).join(',');
+const groupFor = ids => (find(ids[0])?.groups || []).find(g => groupKey(g.ids) === groupKey(ids));
+// 押すボタンの言葉と、下に出す言葉。1件だけの相談（consultHtml）と同じ決まり
+function groupLook(ids, first) {
+  const state = groupFor(ids)?.state, wait = groupWait.get(groupKey(ids)) || (state === 'starting' ? W.consultStarting : '');
+  const stuck = state === 'lost' ? W.consultLost : state === 'unknown' ? W.consultUnknown : '';
+  return { wait, stuck, label: wait || (stuck ? W.consultNew : state === 'open' ? W.consultResume : first) };
+}
+// 詳細に、そのタスクが入っている組を1つずつ出す
+function groupsHtml(x, own) {
+  return own + (x.groups || []).map(({ ids }) => {
+    const { wait, stuck, label } = groupLook(ids, W.consultResume), said = wait ? '' : groupSaid.get(groupKey(ids)) || stuck;
+    return `<div class="consult group"><p>${esc(t('groupWith', { n: ids.length, titles: ids.map(id => find(id)?.title || '').join('、') }))}</p>
+      <button type="button" class="btn" data-act="consultGroup" data-key="g${groupKey(ids)}" data-ids="${groupKey(ids)}"${wait ? ' aria-disabled="true"' : ''}>${esc(label)}</button>${said ? `<p role="alert">${esc(said)}</p>` : ''}${!wait && (stuck || topics.get(groupKey(ids))) ? topicHtml(groupKey(ids)) : ''}</div>`;
+  }).join('');
+}
+function pickRow(x) {
+  const on = picks.has(x.id);
+  return `<li class="row pickrow${on ? ' is-sel' : ''}" data-id="${x.id}"><button type="button" class="open" data-key="o${x.id}" role="checkbox" aria-checked="${on}"><span class="box">${CHECK}</span><span class="txt"><span class="ttl">${esc(x.title)}</span>${chips(x)}</span>${
+    x.due ? `<span class="due${!x.dueApprox && diff(x.due) < 0 ? ' late' : ''}">${esc(dueText(x.due, x.dueApprox))}</span>` : ''}</button></li>`;
+}
+function startPick() {
+  guard(() => {
+    if (selected !== null) closeDetail(false);
+    hideToast(); picks = new Set(); pickSaid = '';
+    if (view !== 'open') setView('open'); else render();
+    ($('#list .pickrow .open') || $('#pickBar button'))?.focus({ preventScroll: true });
+  });
+}
+function endPick() { picks = null; pickSaid = ''; pickFor = null; topics.delete('pick'); }
+// 書いた文は、書いた時に選んでいたタスクの物。全部入れ替わったら、その組にしまって欄を空ける。同じ組を選べば戻る
+let pickFor = null;
+function swapTopic(ids) {
+  const text = topics.get('pick')?.trim(), key = groupKey(ids);
+  if (text && pickFor && ids.length && !ids.some(id => pickFor.includes(id))) { topics.set(groupKey(pickFor), text); topics.delete('pick'); }
+  if (!topics.get('pick')?.trim() && ids.length >= PICK_MIN && topics.get(key)?.trim()) { topics.set('pick', topics.get(key)); pickFor = ids; }
+}
+function stopPick() { endPick(); render('pick'); }
+// 選んでいる間に、ほかで完了などになった分を外す
+function prunePicks() {
+  const gone = [...picks].filter(id => { const x = find(id); return !x || x.done || x.dismissed; });
+  gone.forEach(id => picks.delete(id));
+  if (gone.length) pickSaid = t('pickDropped', { n: gone.length });
+}
+function pick(id) {
+  if (groupWait.has(groupKey(picks))) return; // 頼んでいる間は変えない
+  if (!picks.has(id) && picks.size >= PICK_MAX) pickSaid = t('pickFull', { max: PICK_MAX });
+  else { pickSaid = ''; if (!picks.delete(id)) picks.add(id); }
+  render();
+}
+function drawPick() {
+  $('#pickbtn').hidden = !!picks || view !== 'open';
+  $('#main').classList.toggle('is-picking', !!picks);
+  if (!picks) { $('#pickBar').innerHTML = ''; return; }
+  const ids = [...picks], n = ids.length, enough = n >= PICK_MIN, { wait, stuck, label } = enough ? groupLook(ids, t('pickSend', { n })) : { label: t('pickSend', { n }) };
+  const hidden = ids.filter(id => !$(`#list .row[data-id="${id}"]`)).map(find); // 絞り込みや、閉じた見出しで隠れた分
+  const said = wait ? '' : pickSaid || stuck || (enough ? '' : t('pickHint', { max: PICK_MAX }));
+  swapTopic(ids);
+  // 書く欄は作り直さない（書いている途中の変換が切れないように）
+  if (!$('.pickbar')) $('#pickBar').innerHTML = `<div class="pickbar" role="region" aria-label="${esc(W.pickStart)}"><div class="picktop"></div>${topicHtml('pick')}</div>`;
+  const box = $('.pickbar textarea');
+  if (box.value !== (topics.get('pick') || '')) box.value = topics.get('pick') || '';
+  $('.pickbar .topic').hidden = !enough || !!wait || (label === W.consultResume && !topics.get('pick'));
+  $('.picktop').innerHTML = `
+    ${hidden.length ? `<div class="hid"><small>${esc(W.pickHidden)}</small>${hidden.map(x => `<button type="button" class="facet" data-unpick="${x.id}" data-key="u${x.id}" aria-label="${esc(t('pickRemove', { title: x.title }))}"><span>${esc(x.title)}</span>${X}</button>`).join('')}</div>` : ''}
+    <p class="cnt" role="status"><b>${esc(t('pickCount', { n, max: PICK_MAX }))}</b>${said ? `<span>${esc(said)}</span>` : ''}</p>
+    <div class="acts"><button type="button" class="btn" data-act="stopPick" data-key="stopPick">${esc(W.pickCancel)}</button><button type="button" class="btn pri" data-act="sendPick" data-key="sendPick"${!enough || wait ? ' aria-disabled="true"' : ''}>${esc(label)}</button></div>`;
+}
+// 戻り値: うまくいかなかった時の言葉。始まった・開けた時は空
+async function askGroup(ids, from = groupKey(ids)) {
+  const key = groupKey(ids), state = groupFor(ids)?.state, { topic } = topicBody(topics.get(from));
+  if (topic) topics.set(key, topic); // 待つ間に選ぶのをやめても、渡らなければ残る
+  groupWait.set(key, state === 'open' ? W.consultResuming : W.consultStarting); groupSaid.delete(key);
+  const show = () => { if (picks) render(); if (selected !== null && !draft) drawRead(); };
+  show();
+  let bad = '';
+  try {
+    const out = await api('/api/consults', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tasks: key.split(',').map(Number), fresh: state === 'lost' || state === 'unknown', ...(state === 'open' ? {} : { topic }) }),
+    });
+    await refresher.write(async () => { tasks = tasks.map(y => out.tasks.find(z => z.id === y.id) || y); });
+    bad = { failed: W.consultFailed, openFailed: W.consultOpenFailed, lost: W.consultLost, unknown: W.consultUnknown }[out.result] || (notPassed(topic, out.result, state) ? W.topicKept : '');
+    if (!bad && topic) for (const k of [from, key]) if (topics.get(k)?.trim() === topic) topics.delete(k);
+    if (!bad) toast(out.result === 'opened' || out.result === 'resumed' ? W.consultOpened : W.consultStarting);
+  } catch (err) {
+    bad = err.message;
+    refresher.run();
+  }
+  groupWait.delete(key);
+  return { bad, show };
+}
+async function sendPick() {
+  const ids = [...picks];
+  if (ids.length < PICK_MIN || groupLook(ids, '').wait) return;
+  const mine = picks, { bad, show } = await askGroup(ids, 'pick');
+  if (picks !== mine) { if (bad) toast(bad); return show(); } // 待つ間にやめた
+  if (bad) { pickSaid = bad; render(); } else stopPick();
+}
+async function consultGroup(key) {
+  const ids = key.split(',').map(Number), id = selected;
+  if (groupLook(ids, '').wait) return;
+  const { bad, show } = await askGroup(ids);
+  if (bad) { if (selected === id && !draft) groupSaid.set(key, bad); else toast(bad); }
+  show();
 }
 // 今日やるに入れる／外す。期限で自動で入ったものは外せない
 let todaySaid = '', todayBusy = false;
@@ -525,7 +655,7 @@ async function todaySel() {
   if (selected === id && !draft) drawRead();
 }
 async function consult() {
-  const id = selected, x = find(id), state = x.consult?.state;
+  const id = selected, x = find(id), state = x.consult?.state, { topic } = topicBody(topics.get(id + ''));
   if (consulting.has(id) || state === 'starting') return;
   const show = () => { if (selected === id && !draft) drawRead(); };
   consulting.set(id, state === 'open' ? W.consultResuming : W.consultStarting);
@@ -533,11 +663,12 @@ async function consult() {
   let said = '';
   try {
     const { result, task } = await api(`/api/tasks/${id}/consult`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh: state === 'lost' || state === 'unknown' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh: state === 'lost' || state === 'unknown', ...(state === 'open' ? {} : { topic }) }),
     });
     // 待つ間も自動の読み直しは続ける。結果を入れる時だけ、古い内容で上書きされないようにする
     await refresher.write(async () => { tasks = tasks.map(y => (y.id === id ? task : y)); });
-    said = W[CONSULT_SAYS[result]] || '';
+    said = notPassed(topic, result, state) ? W.topicKept : W[CONSULT_SAYS[result]] || '';
+    if (['opened', 'started'].includes(result) && !notPassed(topic, result, state)) topics.delete(id + ''); // スマホ（started）は、渡らなければ後で欄に戻る
   } catch (err) {
     said = err.message;
     refresher.run();
@@ -558,11 +689,16 @@ function drawRead() {
       <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${chips(x, true)}</dd>${infoHtml(x)}</dl>
       ${awayHtml}
     </div><div class="foot"><button type="button" class="btn" data-act="edit">${esc(W.edit)}</button><button type="button" class="btn pri" data-act="toggleSel">${esc(x.done ? W.toOpen : W.check)}</button></div></div>`;
-  if (html === readHtml) return;
-  const top = $('#detail .read .body')?.scrollTop || 0, act = $('#detail').contains(document.activeElement) && document.activeElement.dataset.act;
+  if (html === readHtml || (composing && document.activeElement?.dataset.topic)) return; // 変換の途中は、次の読み直しまで待つ
+  const top = $('#detail .read .body')?.scrollTop || 0, act = $('#detail').contains(document.activeElement) && document.activeElement.dataset.act, group = act && document.activeElement.dataset.ids;
+  const box = document.activeElement?.closest?.('#detail [data-topic]'), caret = box && [box.dataset.topic, box.selectionStart, box.selectionEnd];
   $('#detail').innerHTML = readHtml = html;
+  for (const a of $$('#detail [data-topic]')) {
+    a.value = topics.get(a.dataset.topic) || '';
+    if (caret?.[0] === a.dataset.topic) { a.focus({ preventScroll: true }); a.setSelectionRange(caret[1], caret[2]); }
+  }
   $('#detail .body').scrollTop = top;
-  if (act) $(`#detail [data-act="${act}"]`)?.focus({ preventScroll: true });
+  if (act) $(`#detail [data-act="${act}"]${group ? `[data-ids="${group}"]` : ''}`)?.focus({ preventScroll: true });
 }
 // 編集をやめて、読む画面に戻る
 function backToRead() {
@@ -720,7 +856,7 @@ const acts = {
   retryReq: b => { const r = reqOf(b); askReq(r, 'retry', { round: r.round }, () => {}); },
   dropReq: b => { askReq(reqOf(b), 'drop', { key: b.dataset.pick }, () => toast(W.toastDropped)); },
   cancelReq: b => { askReq(reqOf(b), 'cancel', {}, () => toast(W.toastDropped)); },
-  openBig, consult: () => { consult(); }, todaySel: () => { todaySel(); },
+  openBig, consult: () => { consult(); }, startPick, stopPick, sendPick: () => { sendPick(); }, consultGroup: b => { consultGroup(b.dataset.ids); }, todaySel: () => { todaySel(); },
   toToday: b => { toToday(+b.closest('.row').dataset.id); },
   openSide, closeSide: () => closeSide(), undo, clear: () => setFilter([]),
   theme: () => { window.THEME.set(window.THEME.get() === 'dark' ? 'light' : 'dark'); labelTheme(); },
@@ -745,11 +881,14 @@ document.addEventListener('click', e => {
   if (e.target.closest('#list,#requests') && taps.blocks(spot)) return;
   if (!b) { // 行のすき間を押しても、丸のほかなら詳細を開く
     const r = e.target.closest('#list .row:not(.gonerow,.leaving)'), n = +r?.dataset.id;
-    if (r && selected !== n) guard(() => openDetail(n));
+    if (r && picks) pick(n);
+    else if (r && selected !== n) guard(() => openDetail(n));
     return;
   }
   const d = b.dataset, id = +b.closest('.row')?.dataset.id;
   if (d.act) acts[d.act](b);
+  else if (d.unpick) pick(+d.unpick);
+  else if (picks && b.closest('#list .row')) pick(id);
   else if (d.view) setView(d.view);
   else if (d.fold) { fold.set(d.fold, b.getAttribute('aria-expanded') !== 'true'); render('s' + d.fold); }
   else if (d.tog) { treeOpen.set(d.tog, !treeOpen.get(d.tog)); render('t' + d.tog); }
@@ -761,6 +900,12 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => e.preventDefault()); // 保存はボタンと Enter から。Orca の中では submit が届かないことがある
 document.addEventListener('input', e => {
+  const at = e.target.dataset.topic;
+  if (at) {
+    topics.set(at, e.target.value);
+    if (at === 'pick') { pickFor = [...picks]; if (!e.target.value.trim()) topics.delete(groupKey(picks)); } // 消した文は戻さない
+    return;
+  }
   const el = e.target;
   if (el.id === 'addText') { writing.text = el.value; writing.token = ''; keepWriting(); $('#eAdd').textContent = ''; }
   if (el.id === 'reqText') { writing.extra = el.value; keepWriting(); $('#eReq').textContent = ''; }
@@ -789,7 +934,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (a.id === 'addText') return closeAdd();
     if (a.id === 'reqText') return acts.closeRevise();
-    if (pending) acts.keep(); else if (draft) guard(backToRead); else if ($('#detail').classList.contains('is-open')) acts.closeDetail(); else if ($('#side').classList.contains('is-open')) closeSide();
+    if (a.dataset.topic) return a.blur(); // 書いた文を、うっかり消さない
+    if (pending) acts.keep(); else if (draft) guard(backToRead); else if ($('#detail').classList.contains('is-open')) acts.closeDetail(); else if ($('#side').classList.contains('is-open')) closeSide(); else if (picks) stopPick();
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undoFn && !a.matches('input,textarea')) { e.preventDefault(); return undo(); }

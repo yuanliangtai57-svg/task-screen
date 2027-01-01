@@ -143,6 +143,9 @@ window.WORDS = {
   // 相談 ※
   consult: '相談する',
   consultHint: '相談役と進め方を決めます',
+  topicLabel: '相談したいこと（書かなくても大丈夫です）',
+  topicPlaceholder: '例：何から始めるか迷っている',
+  topicKept: '書いた内容は、まだ渡していません。相談役の会話に入れてください',
   consultResume: '相談の続きを開く',
   consultNew: '新しく相談する',
   consultStarting: '相談役を呼んでいます',
@@ -151,6 +154,17 @@ window.WORDS = {
   consultFailed: '相談を始められませんでした。Orca が起動しているか確認してください',
   consultOpenFailed: '会話を開けませんでした。Orca が起動しているか確認してください',
   consultLost: '前の会話は、もう開けません',
+  // まとめて相談 ※
+  pickStart: '選んで相談',
+  pickCount: '{n}件を選択中（{max}件まで）',
+  pickHint: '相談するタスクを2〜{max}件選んでください',
+  pickFull: '{max}件までです。ほかを外してから選んでください',
+  pickHidden: '今の一覧に出ていない分',
+  pickDropped: '完了などで相談できなくなった{n}件を、選択から外しました',
+  pickRemove: '外す：{title}', // 読み上げ用
+  pickCancel: 'やめる',
+  pickSend: '{n}件を相談する',
+  groupWith: 'まとめて相談した{n}件：{titles}',
   consultUnknown: '会話が始まったか分かりません。Orca に相談役の会話がなければ、新しく相談してください',
 
   // タスクではない ※

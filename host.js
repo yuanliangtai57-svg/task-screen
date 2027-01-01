@@ -16,9 +16,17 @@
     return { ...x, tags, colors: x.colors || [x.color ?? null], tagText: tags.map(tag => tag.join(' › ')).join(' ; '), dueState: x.done ? 'none' : state, today: !x.done && !x.dismissed && (!!x.todayBy || dueNow) };
   }
 
+  const sameIds = (a, b) => a.length === b.length && a.every(id => b.includes(id));
+  const includes = (item, id) => (item.group ? item.group.tasks.includes(id) : item.task === id);
+
   // 頼みごと1つを、手元のタスクに反映する
   function applyLocal(x, item, tasks) {
     const c = item.change, next = { ...x };
+    if (item.group) { // 入っている全部のタスクに、待っている形を出す
+      const ids = item.group.tasks;
+      next.groups = [{ ids, state: 'starting', startedAt: item.at }, ...(x.groups || []).filter(g => !sameIds(g.ids, ids))];
+      return next;
+    }
     if (item.consult) {
       next.consult = { state: 'starting', startedAt: item.at }; // 続きを開く時も、パソコンの返事までは待っている形にする
       return next;
@@ -46,7 +54,7 @@
 
   function merge(tasks, waiting, today) {
     let out = tasks;
-    for (const item of waiting) out = out.map(x => (x.id === item.task ? applyLocal(x, item, tasks) : x));
+    for (const item of waiting) out = out.map(x => (includes(item, x.id) ? applyLocal(x, item, tasks) : x));
     return out.map(x => settle(x, today));
   }
 
@@ -68,17 +76,26 @@
     return out;
   }
 
-  // まだパソコンの返事を待っているもの
-  const isWaiting = (item, reply) => !reply || !!(item.consult && reply.doing);
+  // まだパソコンの返事を待っているもの。trying: 送れたか分からないもの（返事があれば、届いていた）
+  const isWaiting = (item, reply) => (reply ? !!((item.consult || item.group) && reply.doing) : !item.trying);
+  // 同じ組を、同じ内容でもう一度送る時は、前と同じ合い言葉を使う（前の分が届いていても、会話は1つだけ）
+  const retryId = (sent, ids, replies, topic = '') => sent.find(i => i.trying && i.group && sameIds(i.group.tasks, ids) && (i.group.topic || '') === topic && !replies.some(a => a.id === i.id))?.id;
+  // 相談役に渡らなかった「相談したいこと」。画面の欄に戻す。key は画面（public/app.js の topics）と同じ
+  const topicOf = item => (item.group || item.consult)?.topic;
+  const topicKey = item => (item.group ? [...item.group.tasks].sort((a, b) => a - b).join(',') : String(item.task));
+  function unsentTopics(sent, replies) {
+    return sent.filter(i => { const r = replies.find(a => a.id === i.id); return topicOf(i) && (r ? r.error : i.trying); })
+      .map(i => ({ id: i.id, key: topicKey(i), topic: topicOf(i) }));
+  }
   // 端末に残しておくもの。返事が済んだものは1日、待っているものとだめだったものは30日
   function isKept(item, reply, now) {
     const age = now - new Date(item.at);
-    return age < (isWaiting(item, reply) || reply.error ? 30 : 1) * DAY;
+    return age < (isWaiting(item, reply) || reply?.error ? 30 : 1) * DAY;
   }
 
   const encode = value => btoa(Array.from(new TextEncoder().encode(JSON.stringify(value)), b => String.fromCharCode(b)).join(''));
 
-  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, mergeRequests, encode, localToday, isWaiting, isKept }; return; }
+  if (typeof module === 'object') { module.exports = { settle, applyLocal, merge, mergeRequests, encode, localToday, isWaiting, isKept, retryId, unsentTopics }; return; }
 
   /* ========== ここから画面のある所だけ ========== */
   const W = root.WORDS, $ = s => document.querySelector(s);
@@ -87,6 +104,7 @@
     consultStarting: '相談役を呼んでいます（1分ほど）',
     consultResuming: '相談役に頼んでいます',
     consultFailed: '相談を始められませんでした。パソコンの Orca を確認してください',
+    topicLabel: '相談したいこと（書かなくても大丈夫です。非公開のGitHubを通って届きます）',
     reqNoLaunch: '調べ始められませんでした。パソコンの Orca を確認してください',
     addHint: 'Windowsキー＋H を押すと、声でも入れられます。書いた文は、非公開のGitHubを通ってパソコンに届きます',
     addHintTouch: 'キーボードのマイクを押すと、声でも入れられます。書いた文は、非公開のGitHubを通ってパソコンに届きます',
@@ -114,14 +132,34 @@
   // 置き場所が公開に変わっていたら、読むのも送るのも止める
   const checkPrivate = async options => { if ((await call('', options)).private !== true) throw shown('タスクの置き場所が公開になっているため、止めました'); };
   const load = async options => { await checkPrivate(options); snap = await call('/contents/app.json', { raw: true, ...options }); };
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
   const send = async (body, title, token) => {
     await checkPrivate();
-    const id = token || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => pad(b.toString(16))).join('');
+    const id = token || newId();
     const item = { v: 1, id, at: new Date().toISOString(), ...body };
     await call(`/issues/${snap.inbox}/comments`, { method: 'POST', body: JSON.stringify({ body: encode(item) }) });
-    if (!sent.some(i => i.id === id)) sent.push({ ...item, title });
+    if (!sent.some(i => i.id === id && !i.trying)) sent = [...sent.filter(i => i.id !== id), { ...item, title }];
+    if (topicOf(item)) { // 同じ相手に送り直せたので、渡らなかった前の分は忘れる
+      const old = unsentTopics(sent, snap.applied).filter(u => u.key === topicKey(item) && u.id !== id).map(u => u.id);
+      sent = sent.filter(i => !old.includes(i.id));
+    }
     saveSent();
   };
+  // 相談したいこと。受け取れない古いアプリには送らない（書いた内容が、だまって消えないように）
+  function withTopic(topic) {
+    if (!topic) return {};
+    if (!snap.can?.includes('topic')) throw shown('パソコンのアプリが古いため、相談したいことはまだ送れません');
+    return { topic };
+  }
+  // まとめて相談。送る前に合い言葉を残す。送った後に電波が切れても、次は同じ合い言葉で送り直す
+  async function askGroup({ tasks: ids, fresh, topic }) {
+    if (!snap.can?.includes('group')) throw shown('パソコンのアプリが古いため、まだ使えません');
+    const id = retryId(sent, ids, snap.applied, topic || '') || newId(), group = { tasks: ids, fresh: fresh === true, ...withTopic(topic) };
+    const first = snap.tasks.find(x => x.id === ids[0])?.title || '', title = `${first} ほか${ids.length - 1}件`;
+    sent = [...sent.filter(i => i.id !== id), { v: 1, id, at: new Date().toISOString(), group, title, trying: true }];
+    saveSent();
+    await send({ group }, title, id);
+  }
   const ask = (task, body) => send({ task, ...body }, snap.tasks.find(x => x.id === task)?.title || '');
   // 追加の受付への頼み。合い言葉は画面が決めるので、送り直しても受付は1つだけ
   async function request(action, id, body) {
@@ -138,18 +176,18 @@
     sent = sent.filter(i => isKept(i, done.get(i.id), now));
     if (sent.length !== old) saveSent();
     const waiting = sent.filter(i => isWaiting(i, done.get(i.id)));
-    const failed = sent.find(i => done.get(i.id)?.error);
+    const failed = sent.find(i => done.get(i.id)?.error && !i.read);
     const slow = waiting.filter(i => now - new Date(i.at) > SLOW).length;
-    say(failed ? `「${failed.title}」: ${done.get(failed.id).error}（押すと消えます）`
+    say(failed ? `「${failed.title}」: ${done.get(failed.id).error}${topicOf(failed) ? `。書いた文は、${failed.group ? '「選んで相談」で同じタスクを選ぶ' : 'そのタスクを開く'}と出ます` : ''}（押すと消えます）`
       : slow ? `パソコンが止まっているようです。${slow}件の変更は、次に動いた時に入ります` : '', failed);
     const today = localToday();
-    return { today, tasks: merge(snap.tasks, waiting, today), requests: mergeRequests(snap.requests ?? [], waiting) };
+    return { today, tasks: merge(snap.tasks, waiting, today), requests: mergeRequests(snap.requests ?? [], waiting), unsent: unsentTopics(sent, snap.applied) };
   }
 
   function say(text, failed) {
     const el = $('#hostNotice');
     if (el.textContent !== text) el.textContent = text;
-    el.onclick = failed ? () => { sent = sent.filter(i => i !== failed); saveSent(); state(); } : null;
+    el.onclick = failed ? () => { if (topicOf(failed)) failed.read = true; else sent = sent.filter(i => i !== failed); saveSent(); state(); } : null;
   }
 
   const answer = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body) });
@@ -163,9 +201,14 @@
           await request(add[2] || 'create', add[1] && +add[1], JSON.parse(options.body));
           return answer(200, { requests: state().requests });
         }
+        if (url === '/api/consults') {
+          const body = JSON.parse(options.body);
+          await askGroup(body);
+          return answer(200, { result: 'started', tasks: state().tasks.filter(x => body.tasks.includes(x.id)) });
+        }
         const [, id, talk] = /^\/api\/tasks\/(\d+)(\/consult)?$/.exec(url);
         const body = JSON.parse(options.body);
-        await ask(+id, talk ? { consult: { fresh: body.fresh === true } } : { change: body });
+        await ask(+id, talk ? { consult: { fresh: body.fresh === true, ...withTopic(body.topic) } } : { change: body });
         const task = state().tasks.find(x => x.id === +id);
         return answer(200, talk ? { result: 'started', task } : { task });
       } catch (err) {
