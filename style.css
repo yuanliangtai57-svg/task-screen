@@ -174,8 +174,13 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .due.late{color:var(--ink);font-weight:700}
 .chip{display:inline-flex;min-width:0;max-width:240px;padding:1px 8px;border-radius:6px;font-size:12.5px;line-height:21px;white-space:nowrap;background:var(--cb,var(--cb0));color:var(--ct,var(--ct0))}
 .chip span{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
-.paths{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* 大・中・小は縦、同じ段の札は横 */
+.chips{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:5px;min-width:0;max-width:100%}
+.chips .lvl{display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%}
+.chips .same{display:flex;flex-wrap:wrap;gap:4px;min-width:0;font-weight:inherit}
+.chips small{flex:none;min-width:14px;font-size:12px;color:var(--sub)}
+.chips.is-press{gap:8px;margin-top:0}
+.chips.is-press .same{gap:6px}
 /* 絞り込みの札。押すと入れ切り */
 .facet{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;min-height:36px;padding:4px 11px;border:1px solid var(--line2);border-radius:18px;background:var(--field);font-size:13px;line-height:1.35;text-align:left}
 .facet>span{min-width:0;overflow-wrap:anywhere}
@@ -325,6 +330,7 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
 /* ---- とても細い欄（Orca の右側など） ---- */
 .head h1,.date,.newcount{white-space:nowrap}
 @media (max-width:360px){
+  .tagbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .head{flex-wrap:wrap;gap:2px 10px;padding:14px 0 6px 10px}
   .head h1{font-size:24px}
   .foot{padding:12px 12px calc(12px + var(--foot))}
@@ -347,7 +353,6 @@ textarea.in.area{font-size:15px;font-weight:400;line-height:1.65;min-height:112p
 }
 @media (max-width:290px){
   .tab{padding:0 6px}
-  .tagbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .open{padding-right:6px}
   .memo{display:none}
   .col{padding:0 4px 96px}

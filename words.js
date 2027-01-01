@@ -114,6 +114,7 @@ window.WORDS = {
   fieldDue: '期限',
   clearDue: '期限なし',
   levels: ['区分', '大（会社）', '中（案件）', '小（作業）'],
+  levelShort: ['区分', '大', '中', '小'], // 詳細の、段の名前
   addTag: 'タグを足す',
   removeTag: 'このタグを外す',
   tagNumber: 'タグ{n}',

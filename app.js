@@ -62,11 +62,9 @@ function pathColor(p) {
 }
 const companyOrder = name => Math.min(...tasks.filter(x => x.tags.some(tag => tag[1] === name)).map(x => x.id));
 const pathChip = (p, i) => `chip${i > 1 || (i && p.length === 2) ? colorClass(pathColor(p)) : ''}`;
-// タグ1つを、階層の順に並べる。press: 押すと、その札で絞り込む
-const pathHtml = (p, press) => `<span class="path">${p.map((name, i) => `${i ? '<span aria-hidden="true">›</span>' : ''}${press
-  ? `<button type="button" class="${pathChip(p, i)} press" data-only="${esc(PARTS.tagKey(i, name))}" aria-label="${esc(t('filterBy', { name }))}"><span>${esc(name)}</span></button>`
-  : `<span class="${pathChip(p, i)}"><span>${esc(name)}</span></span>`}`).join('')}</span>`;
-const pathsHtml = (tags, press) => `<span class="paths">${tags.map(p => pathHtml(p, press)).join('')}</span>`;
+// 左の階層で選んだ道すじを、順に並べる
+const pathHtml = p => `<span class="path">${p.map((name, i) =>
+  `${i ? '<span aria-hidden="true">›</span>' : ''}<span class="${pathChip(p, i)}"><span>${esc(name)}</span></span>`).join('')}</span>`;
 
 /* ========== 保存先とのやりとり ========== */
 async function api(url, options) {
@@ -233,7 +231,7 @@ function requestHtml(r) {
   const twin = p => p.sameAs && !p.sameAs.done && !p.sameAs.dismissed;
   const cards = r.proposals.map(p => `<article class="plan"><h3>${esc(p.title)}</h3>
     ${p.sameAs ? `<p class="same">${esc(t(twin(p) ? 'reqSameAsk' : 'reqSame', { title: p.sameAs.title }))}</p>` : ''}
-    <p class="line">${pathsHtml(p.tags)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
+    <p class="line">${chips(p)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
     ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
     ${p.adding ? `<p class="tip">${esc(W.reqAdding)}</p>` : open ? '' : `${twin(p) ? `<p class="tip">${esc(W.reqMergeHint)}</p>` : ''}<div class="acts">${twin(p)
       ? button('mergeReq', W.reqMerge, { pri: true, key: p.key, aria: t('reqMergeLabel', { title: p.sameAs.title }) }) + button('acceptReq', W.reqSeparate, { key: p.key, aria: t('reqSeparateLabel', { title: p.title }) })
@@ -297,9 +295,18 @@ function sections() {
   });
   return list;
 }
-// 大・中・小を1つずつ別の札で出す。色は案件（なければ会社）の札に付ける
-const chips = x => `<span class="chips" title="${esc(x.tagText)}">${PARTS.tagChips(x.tags).map(c =>
-  `<span class="chip${c.level === 2 || (c.level === 1 && c.last) ? colorClass(pathColor(c.path)) : ''}"><span>${esc(c.name)}</span></span>`).join('')}</span>`;
+// 大・中・小を縦に並べ、同じ段の札だけを横に並べる。色は案件（なければ会社）の札に付ける
+// press: 詳細用。段の名前を付け、札を押すとその札で絞り込む
+function chips(x, press) {
+  const all = PARTS.tagChips(x.tags);
+  return `<span class="chips${press ? ' is-press' : ''}" title="${esc(x.tagText)}">${[0, 1, 2, 3].map(level => {
+    const row = all.filter(c => c.level === level).map(c => {
+      const cls = `chip${level === 2 || (level === 1 && c.last) ? colorClass(pathColor(c.path)) : ''}`, name = `<span>${esc(c.name)}</span>`;
+      return press ? `<button type="button" class="${cls} press" data-only="${esc(PARTS.tagKey(level, c.name))}" aria-label="${esc(t('filterBy', { name: c.name }))}">${name}</button>` : `<span class="${cls}">${name}</span>`;
+    });
+    return row.length ? `<span class="lvl">${press ? `<small>${esc(W.levelShort[level])}</small>` : ''}<span class="same">${row.join('')}</span></span>` : '';
+  }).join('')}</span>`;
+}
 const memo = x => { const line = (x.note || '').split('\n').find(s => s.trim()); return line ? `<span class="memo">${esc(line.trim())}</span>` : ''; };
 const newDot = `<span class="dot" role="img" aria-label="${esc(W.newItem)}"></span>`;
 const isNew = x => !x.seen && !x.done;
@@ -548,7 +555,7 @@ function drawRead() {
       <p class="note${x.note ? '' : ' no'}">${esc(x.note || W.noNote)}</p>
       ${consultHtml(x)}
       ${todayHtml(x)}
-      <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${pathsHtml(x.tags, true)}</dd>${infoHtml(x)}</dl>
+      <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${chips(x, true)}</dd>${infoHtml(x)}</dl>
       ${awayHtml}
     </div><div class="foot"><button type="button" class="btn" data-act="edit">${esc(W.edit)}</button><button type="button" class="btn pri" data-act="toggleSel">${esc(x.done ? W.toOpen : W.check)}</button></div></div>`;
   if (html === readHtml) return;
