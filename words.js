@@ -37,6 +37,12 @@ window.WORDS = {
   reqAsking: '教えてください',
   reqReady: 'こういうことですか？',
   reqSame: 'もうあるようです：{title}',
+  reqSameAsk: 'これと内容が一緒のようです。まとめますか？：{title}', // まとめられる時
+  reqMerge: 'まとめる',
+  reqMergeLabel: 'まとめる：{title} に足す', // 読み上げ用
+  reqMergeHint: '「まとめる」を押すと、今あるタスクの説明に、この内容を足します',
+  reqSeparate: '別々に入れる',
+  reqSeparateLabel: '別々に入れる：{title}', // 読み上げ用
   reqAccept: '入れる',
   reqAcceptLabel: '入れる：{title}', // 読み上げ用
   reqAdding: 'パソコンが動いたら入ります', // スマホだけ
@@ -49,6 +55,7 @@ window.WORDS = {
   reqRetry: 'もう一度調べる',
   reqSend: '送って、もう一度調べる',
   toastAdded: 'タスクに入れました',
+  toastMerged: '今あるタスクにまとめました',
   toastExisting: '同じタスクが、もう入っています',
   toastDropped: 'やめました',
 

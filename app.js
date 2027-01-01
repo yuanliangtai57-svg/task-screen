@@ -221,11 +221,15 @@ function requestHtml(r) {
     return `<section class="ask" data-req="${r.id}"><h2>${esc(asking ? W.reqAsking : r.launch === 'failed' ? W.reqNoLaunch : W.reqFailed)}</h2>${r.message ? `<p class="note">${esc(r.message)}</p>` : ''}${head}
       ${form || `<div class="acts">${asking ? button('openRevise', say, { pri: true }) : button('retryReq', W.reqRetry, { pri: true })}${button('cancelReq', W.reqDrop)}</div>`}</section>`;
   }
+  // 同じ物が一覧にあれば、まとめるか別々に入れるかを選んでもらう。済んだ物には足せないので、知らせるだけ
+  const twin = p => p.sameAs && !p.sameAs.done && !p.sameAs.dismissed;
   const cards = r.proposals.map(p => `<article class="plan"><h3>${esc(p.title)}</h3>
-    ${p.sameAs ? `<p class="same">${esc(t('reqSame', { title: p.sameAs.title }))}</p>` : ''}
+    ${p.sameAs ? `<p class="same">${esc(t(twin(p) ? 'reqSameAsk' : 'reqSame', { title: p.sameAs.title }))}</p>` : ''}
     <p class="line">${pathHtml(p.tag)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
     ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
-    ${p.adding ? `<p class="tip">${esc(W.reqAdding)}</p>` : open ? '' : `<div class="acts">${button('acceptReq', W.reqAccept, { pri: true, key: p.key, aria: t('reqAcceptLabel', { title: p.title }) })}${
+    ${p.adding ? `<p class="tip">${esc(W.reqAdding)}</p>` : open ? '' : `${twin(p) ? `<p class="tip">${esc(W.reqMergeHint)}</p>` : ''}<div class="acts">${twin(p)
+      ? button('mergeReq', W.reqMerge, { pri: true, key: p.key, aria: t('reqMergeLabel', { title: p.sameAs.title }) }) + button('acceptReq', W.reqSeparate, { key: p.key, aria: t('reqSeparateLabel', { title: p.title }) })
+      : button('acceptReq', W.reqAccept, { pri: true, key: p.key, aria: t('reqAcceptLabel', { title: p.title }) })}${
       r.proposals.length === 1 ? button('openRevise', say) : ''}${button('dropReq', W.reqDrop, { key: p.key, aria: t('reqDropLabel', { title: p.title }) })}</div>`}</article>`).join('');
   return `<section class="ask" data-req="${r.id}"><h2>${esc(W.reqReady)}</h2>${head}${cards}${form || (r.proposals.length > 1 ? `<div class="acts">${button('openRevise', say)}</div>` : '')}</section>`;
 }
@@ -252,12 +256,12 @@ function sendRevise(b) {
   if (bad) return $('#reqText').focus();
   askReq(r, 'revise', { round: r.round, text }, () => { Object.assign(writing, { id: null, extra: '' }); keepWriting(); toast(W.addSent); });
 }
-function acceptReq(b) {
+function acceptReq(b, action = 'accept') {
   const r = reqOf(b), p = r.proposals.find(x => x.key === b.dataset.pick);
-  askReq(r, 'accept', { key: p.key }, out => {
+  askReq(r, action, { key: p.key }, out => {
     if (!out.task) return toast(W.reqAdding, p.title); // スマホでは、パソコンが受け取ってから入る
     keepPlace(render, $('#main').scrollTop > 0);
-    toast(out.created ? W.toastAdded : W.toastExisting, out.task.title);
+    toast(action === 'merge' ? W.toastMerged : out.created ? W.toastAdded : W.toastExisting, out.task.title);
   });
 }
 
@@ -674,7 +678,7 @@ if (HOST?.open) {
   $('#theme').insertAdjacentHTML('beforebegin', `<button type="button" class="icon big" data-act="openBig" aria-label="${esc(W.openBig)}" title="${esc(W.openBig)}"><svg viewBox="0 0 18 18"><path d="M10.500 3H15v4.500M15 3l-6 6M7.500 4H4.500A1.500 1.500 0 0 0 3 5.500v8A1.500 1.500 0 0 0 4.500 15h8a1.500 1.500 0 0 0 1.500-1.500V10.500"/></svg></button>`);
 }
 const acts = {
-  openAdd, closeAdd, sendAdd: () => { sendAdd(); }, openRevise, sendRevise, acceptReq,
+  openAdd, closeAdd, sendAdd: () => { sendAdd(); }, openRevise, sendRevise, acceptReq: b => acceptReq(b), mergeReq: b => acceptReq(b, 'merge'),
   closeRevise: () => { writing.id = null; keepWriting(); drawRequests(true); },
   retryReq: b => { const r = reqOf(b); askReq(r, 'retry', { round: r.round }, () => {}); },
   dropReq: b => { askReq(reqOf(b), 'drop', { key: b.dataset.pick }, () => toast(W.toastDropped)); },

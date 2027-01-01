@@ -51,7 +51,7 @@
       } else if (r.action === 'cancel') out = out.filter(x => x.id !== r.id);
       else out = out.map(x => {
         if (x.id !== r.id) return x;
-        if (r.action === 'accept') return { ...x, proposals: x.proposals.map(p => (p.key === r.body.key ? { ...p, adding: true } : p)) };
+        if (r.action === 'accept' || r.action === 'merge') return { ...x, proposals: x.proposals.map(p => (p.key === r.body.key ? { ...p, adding: true } : p)) };
         if (r.action === 'drop') return { ...x, proposals: x.proposals.filter(p => p.key !== r.body.key) };
         return x.round === r.body.round ? { ...x, state: 'searching', stalled: false, message: '', proposals: [], waiting: true } : x;
       }).filter(x => x.state !== 'ready' || x.proposals.length);
@@ -149,7 +149,7 @@
     async fetch(url, options = {}) {
       try {
         if (url === '/api/state') { await load({ signal: options.signal }); return answer(200, state()); }
-        const add = /^\/api\/requests(?:\/(\d+)\/(accept|drop|revise|retry|cancel))?$/.exec(url);
+        const add = /^\/api\/requests(?:\/(\d+)\/(accept|merge|drop|revise|retry|cancel))?$/.exec(url);
         if (add) {
           await request(add[2] || 'create', add[1] && +add[1], JSON.parse(options.body));
           return answer(200, { requests: state().requests });
