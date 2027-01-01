@@ -113,7 +113,15 @@ window.WORDS = {
   approxHint: '日付を直すと外れます', // ※
   fieldDue: '期限',
   clearDue: '期限なし',
-  levels: ['区分', '会社', '案件', '作業'],
+  levels: ['区分', '大（会社）', '中（案件）', '小（作業）'],
+  addTag: 'タグを足す',
+  removeTag: 'このタグを外す',
+  tagNumber: 'タグ{n}',
+  pickTags: 'タグを選んで絞る', // 大・中・小の札
+  pickTagsHint: 'いくつか選ぶと、全部に合うものだけ出ます',
+  treeTitle: '階層から選ぶ',
+  filterBy: '「{name}」で絞り込む', // 読み上げ用
+  unfilter: '「{name}」を外す', // 読み上げ用
   none: 'なし',
   newName: '新しい名前を入力…', // ※
   newNameLabel: '{title}の新しい名前',

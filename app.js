@@ -16,7 +16,7 @@ const CATEGORIES = ['仕事', 'プライベート'];
 const COLORS = 16; // style.css の .c0〜.c15
 const MAX_NOTE = 2000; // src/tags.js と同じ
 
-const HOST = window.TASK_HOST; // Orca のパネルの中だけにある。読み書きの頼み先が変わる
+const PARTS = window.PARTS, HOST = window.TASK_HOST; // Orca のパネルの中だけにある。読み書きの頼み先が変わる
 
 /* ========== 日付 ========== */
 let today = '';
@@ -44,7 +44,8 @@ function dueText(s, approx) {
 }
 
 /* ========== 状態 ========== */
-let tasks = [], view = 'open', filter = [], selected = null, draft = null, original = null, base = null, conflict = null, pending = null, opener = null, busy = false;
+// filter: 左の階層で選んだもの, facets: 選んだ札（大・中・小）。両方に合うものだけを出す
+let tasks = [], view = 'open', filter = [], facets = [], selected = null, draft = null, original = null, base = null, conflict = null, pending = null, opener = null, busy = false;
 let approxTouched = false, readHtml = ''; // 目安を自分で切り替えたか、今出している読む画面
 const treeOpen = new Map(CATEGORIES.map(c => [keyOf([c]), true]));
 const fold = window.PARTS.createFold(() => HOST?.storage ?? localStorage);
@@ -52,13 +53,20 @@ let toastTimer, renderTimer, undoFn = null;
 
 function keyOf(path) { return JSON.stringify(path); }
 const starts = (tag, p) => p.every((x, i) => tag[i] === x);
+const under = (x, p) => x.tags.some(tag => starts(tag, p)); // どれか1つのタグが、その階層の中にある
 const find = id => tasks.find(x => x.id === id);
 const colorClass = n => (n === null || n === undefined ? '' : ` c${n % COLORS}`);
 // 会社と案件の組の色。案件まで選んでいなければ、会社だけのタグの色
-const pathColor = p => (p[1] ? tasks.find(x => x.tag[1] === p[1] && x.tag[2] === p[2])?.color : undefined);
-const companyOrder = name => Math.min(...tasks.filter(x => x.tag[1] === name).map(x => x.id));
-const pathHtml = p => `<span class="path">${p.map((name, i) =>
-  `${i ? '<span aria-hidden="true">›</span>' : ''}<span class="chip${i > 1 || (i && p.length === 2) ? colorClass(pathColor(p)) : ''}"><span>${esc(name)}</span></span>`).join('')}</span>`;
+function pathColor(p) {
+  if (p[1]) for (const x of tasks) { const i = x.tags.findIndex(tag => tag[1] === p[1] && tag[2] === p[2]); if (i > -1) return x.colors[i]; }
+}
+const companyOrder = name => Math.min(...tasks.filter(x => x.tags.some(tag => tag[1] === name)).map(x => x.id));
+const pathChip = (p, i) => `chip${i > 1 || (i && p.length === 2) ? colorClass(pathColor(p)) : ''}`;
+// タグ1つを、階層の順に並べる。press: 押すと、その札で絞り込む
+const pathHtml = (p, press) => `<span class="path">${p.map((name, i) => `${i ? '<span aria-hidden="true">›</span>' : ''}${press
+  ? `<button type="button" class="${pathChip(p, i)} press" data-only="${esc(PARTS.tagKey(i, name))}" aria-label="${esc(t('filterBy', { name }))}"><span>${esc(name)}</span></button>`
+  : `<span class="${pathChip(p, i)}"><span>${esc(name)}</span></span>`}`).join('')}</span>`;
+const pathsHtml = (tags, press) => `<span class="paths">${tags.map(p => pathHtml(p, press)).join('')}</span>`;
 
 /* ========== 保存先とのやりとり ========== */
 async function api(url, options) {
@@ -225,7 +233,7 @@ function requestHtml(r) {
   const twin = p => p.sameAs && !p.sameAs.done && !p.sameAs.dismissed;
   const cards = r.proposals.map(p => `<article class="plan"><h3>${esc(p.title)}</h3>
     ${p.sameAs ? `<p class="same">${esc(t(twin(p) ? 'reqSameAsk' : 'reqSame', { title: p.sameAs.title }))}</p>` : ''}
-    <p class="line">${pathHtml(p.tag)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
+    <p class="line">${pathsHtml(p.tags)}<span class="due">${esc(p.due ? dueFull(p) : W.noDue)}</span></p>
     ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
     ${p.adding ? `<p class="tip">${esc(W.reqAdding)}</p>` : open ? '' : `${twin(p) ? `<p class="tip">${esc(W.reqMergeHint)}</p>` : ''}<div class="acts">${twin(p)
       ? button('mergeReq', W.reqMerge, { pri: true, key: p.key, aria: t('reqMergeLabel', { title: p.sameAs.title }) }) + button('acceptReq', W.reqSeparate, { key: p.key, aria: t('reqSeparateLabel', { title: p.title }) })
@@ -268,7 +276,9 @@ function acceptReq(b, action = 'accept') {
 /* ========== 一覧 ========== */
 const active = () => tasks.filter(x => !x.dismissed);
 const inView = () => (view === 'dismissed' ? tasks.filter(x => x.dismissed) : active().filter(x => x.done === (view === 'done')));
-const shown = () => inView().filter(x => starts(x.tag, filter));
+const narrowed = () => filter.length + facets.length > 0;
+const matches = x => under(x, filter) && PARTS.hasTags(x.tags, facets);
+const shown = () => inView().filter(matches);
 const dueNow = x => !!x.due && !x.dueApprox && diff(x.due) <= 0; // 決まった期限が今日か過ぎた。自動で「今日やる」に入る
 function groupOf(x) {
   if (x.done) { const n = -diff(localDay(x.doneAt)); return n <= 0 ? 'doneToday' : n <= 7 ? 'doneWeek' : 'doneBefore'; }
@@ -287,10 +297,9 @@ function sections() {
   });
   return list;
 }
-function chip(x) {
-  const [category, company, project] = x.tag;
-  return `<span class="chip${colorClass(x.color)}" title="${esc(x.tag.join(' › '))}"><span>${esc(project || company || category)}</span>${project ? `<span class="co"> / ${esc(company)}</span>` : ''}</span>`;
-}
+// 大・中・小を1つずつ別の札で出す。色は案件（なければ会社）の札に付ける
+const chips = x => `<span class="chips" title="${esc(x.tagText)}">${PARTS.tagChips(x.tags).map(c =>
+  `<span class="chip${c.level === 2 || (c.level === 1 && c.last) ? colorClass(pathColor(c.path)) : ''}"><span>${esc(c.name)}</span></span>`).join('')}</span>`;
 const memo = x => { const line = (x.note || '').split('\n').find(s => s.trim()); return line ? `<span class="memo">${esc(line.trim())}</span>` : ''; };
 const newDot = `<span class="dot" role="img" aria-label="${esc(W.newItem)}"></span>`;
 const isNew = x => !x.seen && !x.done;
@@ -299,14 +308,13 @@ function row(x) {
     : `<span class="due${x.due && !x.dueApprox && diff(x.due) < 0 ? ' late' : ''}">${x.due ? esc(dueText(x.due, x.dueApprox)) : ''}</span>`;
   return `<li class="row${x.done ? ' is-done' : ''}${selected === x.id ? ' is-sel' : ''}" data-id="${x.id}">
     <button type="button" class="check" data-key="c${x.id}" role="checkbox" aria-checked="${x.done}" aria-label="${esc(t('checkLabel', { title: x.title }))}" title="${esc(W.check)}">${CHECK}</button>
-    <button type="button" class="open" data-key="o${x.id}"><span class="txt"><span class="ttl">${isNew(x) ? newDot : ''}${esc(x.title)}</span></span>
-    <span class="meta">${chip(x)}${due}</span></button>${x.done || groupOf(x) === 'todayList' ? ''
+    <button type="button" class="open" data-key="o${x.id}"><span class="txt"><span class="ttl">${isNew(x) ? newDot : ''}${esc(x.title)}</span>${chips(x)}</span>${due}</button>${x.done || groupOf(x) === 'todayList' ? ''
     : `<button type="button" class="add" data-act="toToday" data-key="n${x.id}" aria-label="${esc(t('toTodayLabel', { title: x.title }))}"><span>${esc(W.toToday)}</span></button>`}</li>`;
 }
 function render(focusKey) {
   if (!today) return;
   focusKey = focusKey || document.activeElement?.dataset?.key;
-  const cnt = d => active().filter(x => x.done === d && starts(x.tag, filter)).length;
+  const cnt = d => active().filter(x => x.done === d && matches(x)).length;
   $$('.tab').forEach(b => {
     const d = b.dataset.view === 'done';
     b.innerHTML = `${esc(d ? W.done : W.open)}<span>${cnt(d)}</span>`;
@@ -314,7 +322,7 @@ function render(focusKey) {
   });
   const fresh = active().filter(isNew).length;
   $('#newcount').innerHTML = fresh ? `<span class="dot"></span>${esc(t('newCount', { n: fresh }))}` : '';
-  $('#filter').innerHTML = filter.length ? `<div class="filter">${pathHtml(filter)}
+  $('#filter').innerHTML = narrowed() ? `<div class="filter">${filter.length ? pathHtml(filter) : ''}${facets.map(key => facetHtml(key, JSON.parse(key)[1], X, 'u')).join('')}
     <button type="button" class="icon" data-act="clear" data-key="clear" aria-label="${esc(W.clearFilter)}" title="${esc(W.clearFilter)}">${X}</button></div>` : '';
   $('#list').innerHTML = view === 'dismissed' ? dismissedHtml() : listHtml() + dismissedLink();
   renderTree();
@@ -336,7 +344,7 @@ function sectionHtml({ k, items, open, body }, h) {
     ${open ? body || `<ul>${items.map(row).join('')}</ul>` : ''}</section>`;
 }
 function emptyHtml(msg) {
-  return `<div class="empty">${CHECK}<strong>${esc(filter.length ? W.emptyFilter : msg)}</strong>${filter.length ? `<button type="button" class="btn" data-act="clear">${esc(W.clearFilter)}</button>` : ''}</div>`;
+  return `<div class="empty">${CHECK}<strong>${esc(narrowed() ? W.emptyFilter : msg)}</strong>${narrowed() ? `<button type="button" class="btn" data-act="clear">${esc(W.clearFilter)}</button>` : ''}</div>`;
 }
 
 /* ========== タスクではないもの ========== */
@@ -348,41 +356,54 @@ function dismissedLink() {
 function dismissedHtml() {
   const items = shown().sort((a, b) => b.dismissedAt.localeCompare(a.dismissedAt));
   return `<div class="gonehead"><button type="button" class="icon" data-act="leaveDismissed" data-key="back" aria-label="${esc(W.back)}" title="${esc(W.back)}"><svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg></button><h2>${esc(W.dismissedTitle)}</h2></div>
-    ${items.length ? `<ul>${items.map(x => `<li class="row gonerow" data-id="${x.id}"><div><span class="ttl">${esc(x.title)}</span>${memo(x)}${chip(x)}${x.source ? `<small>${esc(W.source)}：${esc(x.source)}</small>` : ''}</div>
+    ${items.length ? `<ul>${items.map(x => `<li class="row gonerow" data-id="${x.id}"><div><span class="ttl">${esc(x.title)}</span>${memo(x)}${chips(x)}${x.source ? `<small>${esc(W.source)}：${esc(x.source)}</small>` : ''}</div>
       <button type="button" class="btn" data-act="restore" data-key="r${x.id}" aria-label="${esc(t('restoreLabel', { title: x.title }))}">${esc(W.restore)}</button></li>`).join('')}</ul>` : emptyHtml(W.emptyDismissed)}`;
 }
 // 一時的に開いたものを戻す。絞り込み中は、結果が隠れないように全部開いておく
-function resetFold() { fold.reset(); if (filter.length) ['rest', 'today', 'approxPast', 'week', 'later', 'noDue'].forEach(k => fold.show(k)); }
+function resetFold() { fold.reset(); if (narrowed()) ['rest', 'today', 'approxPast', 'week', 'later', 'noDue'].forEach(k => fold.show(k)); }
 function setView(v) { view = v; resetFold(); $('#main').scrollTop = 0; render(); }
 
 /* ========== タグの絞り込み ========== */
+// 札のボタン。押すと入れ切りする。end: 件数か、外す印
+const facetHtml = (key, name, end, kind = 'f') => { const on = facets.includes(key); return `<button type="button" class="facet${on ? ' is-on' : ''}" data-facet="${esc(key)}" data-key="${kind}${esc(key)}" ${kind === 'u' ? `aria-label="${esc(t('unfilter', { name }))}"` : `aria-pressed="${on}"`}><span>${esc(name)}</span>${end}</button>`; };
+function facetsHtml() {
+  const levels = PARTS.tagChoices(shown().map(x => x.tags), facets);
+  if (!levels.some(l => l.length)) return '';
+  return `<div class="facets" role="group" aria-label="${esc(W.pickTags)}"><p class="none">${esc(W.pickTagsHint)}</p>${levels.map((list, i) => (list.length
+    ? `<h3 class="lb">${esc(W.levels[i + 1])}</h3><div class="set">${list.map(c => facetHtml(c.key, c.name, `<small>${c.n}</small>`)).join('')}</div>` : '')).join('')}</div><h3 class="lb treehead">${esc(W.treeTitle)}</h3>`;
+}
 function renderTree() {
-  const pool = inView();
+  const pool = inView().filter(x => PARTS.hasTags(x.tags, facets));
   const walk = prefix => {
     const lv = prefix.length; if (lv > 3) return '';
-    const names = [...new Set(pool.filter(x => starts(x.tag, prefix) && x.tag[lv]).map(x => x.tag[lv]))];
+    const names = [...new Set(pool.flatMap(x => x.tags).filter(tag => starts(tag, prefix) && tag[lv]).map(tag => tag[lv]))];
     if (starts(filter, prefix) && filter[lv] && !names.includes(filter[lv])) names.push(filter[lv]); // 選択中は0件でも残す
     const order = n => (lv === 0 ? CATEGORIES.indexOf(n) : lv === 1 ? companyOrder(n) : 0);
     names.sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'ja'));
     return names.map(n => {
-      const path = [...prefix, n], key = esc(keyOf(path)), kids = pool.some(x => starts(x.tag, path) && x.tag[lv + 1]), open = !!treeOpen.get(keyOf(path));
+      const path = [...prefix, n], key = esc(keyOf(path)), kids = pool.some(x => x.tags.some(tag => starts(tag, path) && tag[lv + 1])), open = !!treeOpen.get(keyOf(path));
       const on = keyOf(filter) === keyOf(path), color = lv === 1 || lv === 2 ? pathColor(path) : undefined;
       return `<li><div class="node${on ? ' is-on' : ''}"><button type="button" class="pick lv${lv}" data-path="${key}" data-key="p${key}" aria-pressed="${on}">
-        ${color !== undefined && color !== null ? `<span class="sw${colorClass(color)}"></span>` : ''}<span class="nm">${esc(n)}</span><span class="n">${pool.filter(x => starts(x.tag, path)).length}</span></button>
+        ${color !== undefined && color !== null ? `<span class="sw${colorClass(color)}"></span>` : ''}<span class="nm">${esc(n)}</span><span class="n">${pool.filter(x => under(x, path)).length}</span></button>
         ${kids ? `<button type="button" class="tog" data-tog="${key}" data-key="t${key}" aria-expanded="${open}" aria-label="${esc(t(open ? 'collapse' : 'expand', { title: n }))}">${CHEV}</button>` : '<span class="gap"></span>'}</div>
         ${kids && open ? `<ul>${walk(path)}</ul>` : ''}</li>`;
     }).join('');
   };
   const body = walk([]);
-  $('#tree').innerHTML = `<ul><li><div class="node${filter.length ? '' : ' is-on'}"><button type="button" class="pick lv0" data-path="[]" data-key="p" aria-pressed="${!filter.length}">
-    <span class="nm">${esc(W.allTags)}</span><span class="n">${pool.length}</span></button><span class="gap"></span></div></li>${body}</ul>${body ? '' : `<p class="none">${esc(W.tagsEmpty)}</p>`}`;
+  $('#tree').innerHTML = `${facetsHtml()}<ul><li><div class="node${narrowed() ? '' : ' is-on'}"><button type="button" class="pick lv0" data-path="[]" data-key="p" aria-pressed="${!narrowed()}">
+    <span class="nm">${esc(W.allTags)}</span><span class="n">${inView().length}</span></button><span class="gap"></span></div></li>${body}</ul>${body ? '' : `<p class="none">${esc(W.tagsEmpty)}</p>`}`;
   $('#showResult').textContent = t('showResult', { n: shown().length });
 }
-function setFilter(p) {
-  filter = p; resetFold();
+// 階層で選ぶ。札の選びはそのまま。「すべて」と「解除」は、両方を外す
+function setFilter(p, keys = p.length ? facets : []) {
+  filter = p; facets = keys; resetFold();
   for (let i = 1; i < p.length; i++) treeOpen.set(keyOf(p.slice(0, i)), true);
   $('#main').scrollTop = 0; render();
 }
+
+function toggleFacet(key) { setFilter(filter, facets.includes(key) ? facets.filter(k => k !== key) : [...facets, key]); }
+// 詳細の札を押した時。その札だけで絞る。スマホでは一覧が見えるように詳細を閉じる
+function onlyFacet(key) { if (phone.matches) closeDetail(false); setFilter([], [key]); }
 
 /* ========== 完了・タスクではない・今日へ の切り替え ========== */
 const taps = window.PARTS.createTapGuard();
@@ -527,7 +548,7 @@ function drawRead() {
       <p class="note${x.note ? '' : ' no'}">${esc(x.note || W.noNote)}</p>
       ${consultHtml(x)}
       ${todayHtml(x)}
-      <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${pathHtml(x.tag)}</dd>${infoHtml(x)}</dl>
+      <dl class="info"><dt>${esc(W.fieldDue)}</dt><dd>${esc(dueFull(x))}</dd><dt>${esc(W.tags)}</dt><dd>${pathsHtml(x.tags, true)}</dd>${infoHtml(x)}</dl>
       ${awayHtml}
     </div><div class="foot"><button type="button" class="btn" data-act="edit">${esc(W.edit)}</button><button type="button" class="btn pri" data-act="toggleSel">${esc(x.done ? W.toOpen : W.check)}</button></div></div>`;
   if (html === readHtml) return;
@@ -541,11 +562,13 @@ function backToRead() {
   draft = null; pending = null; conflict = null; readHtml = '';
   drawRead(); $('#detail [data-act=edit]').focus({ preventScroll: true });
 }
+// 編集中のタグ1つ。names: 区分・大・中・小, fresh: その段は新しい名前を入力している
+const draftTag = tag => ({ names: [0, 1, 2, 3].map(i => tag[i] || ''), fresh: [false, false, false, false] });
 function startEdit() {
   const x = find(selected), note = x.note || '', approx = !!x.dueApprox;
   pending = null; conflict = null; approxTouched = false;
-  draft = { title: x.title, note, due: x.due || '', approx, tag: [0, 1, 2, 3].map(i => x.tag[i] || ''), fresh: [false, false, false, false] };
-  original = structuredClone(draft); base = { title: x.title, note, due: x.due, dueApprox: approx, tag: x.tag };
+  draft = { title: x.title, note, due: x.due || '', approx, tags: x.tags.map(draftTag) };
+  original = structuredClone(draft); base = { title: x.title, note, due: x.due, dueApprox: approx, tags: x.tags };
   $('#detail').innerHTML = `<form class="form" id="form" novalidate>
     <div class="ph"><h2 id="detailTitle">${esc(W.detail)}</h2><button type="button" class="icon" data-act="closeDetail" aria-label="${esc(W.close)}">${X}</button></div>
     <div class="body">
@@ -553,7 +576,7 @@ function startEdit() {
       <div><label class="lb" for="fTitle">${esc(W.fieldTitle)}</label><textarea class="in" id="fTitle" rows="1" maxlength="200" aria-describedby="eTitle">${esc(x.title)}</textarea><p class="err" id="eTitle" role="alert"></p></div>
       <div class="f"><label class="lb" for="fNote">${esc(W.note)}</label><textarea class="in area" id="fNote" rows="4" aria-describedby="eNote">${esc('\n' + note)}</textarea><p class="err" id="eNote" role="alert"></p></div>
       <div class="f"><label class="lb" for="fDue">${esc(W.fieldDue)}</label><div class="duel"><input class="in" type="date" id="fDue" max="9999-12-31" value="${esc(draft.due)}" aria-describedby="eDue"><button type="button" class="btn" data-act="clearDue">${esc(W.clearDue)}</button></div><label class="ck"><input type="checkbox" id="fApprox">${esc(W.approx)}<small>${esc(W.approxHint)}</small></label><p class="err" id="eDue" role="alert"></p></div>
-      <div class="f" role="group" aria-label="${esc(W.tags)}"><span class="lb">${esc(W.tags)}</span><div id="levels"></div><p class="err" id="eTag" role="alert"></p></div>
+      <div class="f" role="group" aria-label="${esc(W.tags)}"><span class="lb">${esc(W.tags)}</span><div id="levels"></div></div>
       <dl class="info">${infoHtml(x)}</dl>
       ${awayHtml}
     </div><div class="foot" id="detailFoot"></div></form>`;
@@ -575,7 +598,7 @@ function grow() {
 }
 // 重なった項目の最新の値。選ぶ前に見えるようにする
 function conflictHtml() {
-  const x = conflict.task, now = { title: [W.fieldTitle, x.title], note: [W.note, x.note || W.noNote], due: [W.fieldDue, dueFull(x)], tag: [W.tags, x.tag.join(' › ')] };
+  const x = conflict.task, now = { title: [W.fieldTitle, x.title], note: [W.note, x.note || W.noNote], due: [W.fieldDue, dueFull(x)], tags: [W.tags, x.tagText] };
   return `<p id="conflictMsg" role="alert" tabindex="-1">${esc(W.conflict)}</p>${conflict.fields.map(f =>
     `<p class="now">${esc(t('conflictNow', { name: now[f][0], value: now[f][1] }))}</p>`).join('')}
     <button type="button" class="btn" data-act="showLatest">${esc(W.showLatest)}</button><button type="button" class="btn" data-act="saveMine">${esc(W.saveMine)}</button>`;
@@ -583,13 +606,12 @@ function conflictHtml() {
 // 重なった項目と、触っていない項目を最新にする。ほかの項目の入力は、未保存のまま残す
 function showLatest() {
   const mine = draft, start = original, startBase = base, clashed = conflict.fields;
-  const edited = { title: mine.title !== start.title, note: mine.note !== start.note, due: mine.due !== start.due || mine.approx !== start.approx, tag: keyOf([mine.tag, mine.fresh]) !== keyOf([start.tag, start.fresh]) };
+  const edited = { title: mine.title !== start.title, note: mine.note !== start.note, due: mine.due !== start.due || mine.approx !== start.approx, tags: keyOf(mine.tags) !== keyOf(start.tags) };
   const touched = approxTouched;
   startEdit();
   for (const f of Object.keys(edited)) {
     if (!edited[f] || clashed.includes(f)) continue;
     draft[f] = mine[f]; base[f] = startBase[f];
-    if (f === 'tag') draft.fresh = mine.fresh;
     if (f === 'due') { draft.approx = mine.approx; base.dueApprox = startBase.dueApprox; approxTouched = touched; }
   }
   $('#fTitle').value = draft.title; $('#fNote').value = draft.note; $('#fDue').value = draft.due;
@@ -602,19 +624,24 @@ function drawFoot(error) {
     : conflict ? conflictHtml()
     : `${error ? `<p role="alert">${esc(error)}</p>` : ''}<button type="button" class="btn" data-act="cancel">${esc(W.cancel)}</button><button type="button" class="btn pri" data-act="save">${esc(W.save)}</button>`;
 }
-const optionsFor = i => [...new Set([
-  ...active().filter(x => draft.tag.slice(0, i).every((v, j) => x.tag[j] === v) && x.tag[i]).map(x => x.tag[i]),
-  ...(draft.tag[i] && !draft.fresh[i] ? [draft.tag[i]] : []),
+// n: 何個目のタグか, i: 段
+const optionsFor = ({ names, fresh }, i) => [...new Set([
+  ...active().flatMap(x => x.tags).filter(tag => names.slice(0, i).every((v, j) => tag[j] === v) && tag[i]).map(tag => tag[i]),
+  ...(names[i] && !fresh[i] ? [names[i]] : []),
 ])];
 function drawLevels() {
-  $('#levels').innerHTML = W.levels.map((name, i) => {
-    const opts = i === 0 ? CATEGORIES : optionsFor(i), v = draft.tag[i], off = i > 1 && !draft.tag[i - 1];
-    return `<div class="lv"><label class="lb" for="lv${i}">${esc(name)}</label><select class="in" id="lv${i}" data-lv="${i}"${off ? ' disabled' : ''}>
-      ${i ? `<option value="">${esc(W.none)}</option>` : ''}${opts.map(o => `<option value="=${esc(o)}"${!draft.fresh[i] && o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}
-      ${i ? `<option value="+"${draft.fresh[i] ? ' selected' : ''}>${esc(W.newName)}</option>` : ''}</select>
-      ${draft.fresh[i] ? `<input class="in nw" data-nw="${i}" value="${esc(v)}" maxlength="40" aria-label="${esc(t('newNameLabel', { title: name }))}"><p class="err" data-enw="${i}" role="alert"></p>` : ''}</div>`;
-  }).join('');
+  const many = draft.tags.length > 1;
+  $('#levels').innerHTML = draft.tags.map((d, n) => `<fieldset class="tagset"><legend class="lb">${esc(t('tagNumber', { n: n + 1 }))}</legend>${W.levels.map((name, i) => {
+    const opts = i === 0 ? CATEGORIES : optionsFor(d, i), v = d.names[i], off = i > 1 && !d.names[i - 1], at = `${n}-${i}`;
+    return `<div class="lv"><label class="lb" for="lv${at}">${esc(name)}</label><select class="in" id="lv${at}" data-lv="${at}"${off ? ' disabled' : ''}>
+      ${i ? `<option value="">${esc(W.none)}</option>` : ''}${opts.map(o => `<option value="=${esc(o)}"${!d.fresh[i] && o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+      ${i ? `<option value="+"${d.fresh[i] ? ' selected' : ''}>${esc(W.newName)}</option>` : ''}</select>
+      ${d.fresh[i] ? `<input class="in nw" data-nw="${at}" value="${esc(v)}" maxlength="40" aria-label="${esc(t('newNameLabel', { title: name }))}"><p class="err" data-enw="${at}" role="alert"></p>` : ''}</div>`;
+  }).join('')}<p class="err" id="eTag${n}" role="alert"></p>${many ? `<button type="button" class="btn sm" data-act="removeTag" data-n="${n}">${esc(W.removeTag)}</button>` : ''}</fieldset>`).join('')
+    + `<button type="button" class="btn sm" data-act="addTag">${esc(W.addTag)}</button>`;
 }
+function addTag() { draft.tags.push(draftTag([CATEGORIES[0]])); drawLevels(); $(`#lv${draft.tags.length - 1}-1`).focus(); }
+function removeTag(b) { draft.tags.splice(+b.dataset.n, 1); drawLevels(); $('[data-act=addTag]').focus(); }
 async function save() {
   if (busy) return;
   const title = draft.title.replace(/\s+/g, ' ').trim();
@@ -623,9 +650,12 @@ async function save() {
   const note = draft.note.replace(/[^\S\n]+$/gm, '').replace(/^\n+|\n+$/g, ''); // src/tags.js の cleanNote と同じ
   if (note.length > MAX_NOTE) { $('#eNote').textContent = t('errNote', { max: MAX_NOTE, n: note.length }); $('#fNote').focus(); return; }
   if ($('#fDue').validity.badInput) { $('#eDue').textContent = W.errDate; $('#fDue').focus(); return; }
-  const tag = draft.tag.map(s => s.trim()), miss = draft.fresh.findIndex((f, i) => f && !tag[i]);
-  if (miss > -1) { $(`[data-enw="${miss}"]`).textContent = W.errName; $(`[data-nw="${miss}"]`).focus(); return; }
-  if (tag[0] === '仕事' && !tag[1]) { $('#eTag').textContent = W.errCompany; $('#lv1').focus(); return; }
+  for (const [n, d] of draft.tags.entries()) {
+    const miss = d.fresh.findIndex((f, i) => f && !d.names[i].trim());
+    if (miss > -1) { $(`[data-enw="${n}-${miss}"]`).textContent = W.errName; $(`[data-nw="${n}-${miss}"]`).focus(); return; }
+    if (d.names[0] === '仕事' && !d.names[1]) { $('#eTag' + n).textContent = W.errCompany; $(`#lv${n}-1`).focus(); return; }
+  }
+  const tags = draft.tags.map(d => d.names.map(s => s.trim()).filter(Boolean));
 
   // 直した項目だけ送る（開いている間に、秘書ボットが直した別の項目を上書きしない）
   const edit = {};
@@ -633,7 +663,7 @@ async function save() {
   if (note !== base.note) edit.note = note;
   const approx = draft.approx && !!draft.due;
   if ((draft.due || null) !== base.due || approx !== base.dueApprox) { edit.due = draft.due || null; edit.dueApprox = approx; }
-  if (keyOf(tag.filter(Boolean)) !== keyOf(base.tag)) edit.tag = tag.filter(Boolean);
+  if (keyOf(tags) !== keyOf(base.tags)) edit.tags = tags;
   const id = selected;
   let x = find(id);
   if (Object.keys(edit).length) {
@@ -687,7 +717,7 @@ const acts = {
   toToday: b => { toToday(+b.closest('.row').dataset.id); },
   openSide, closeSide: () => closeSide(), undo, clear: () => setFilter([]),
   theme: () => { window.THEME.set(window.THEME.get() === 'dark' ? 'light' : 'dark'); labelTheme(); },
-  closeDetail: () => guard(() => closeDetail()), cancel: backToRead, edit: startEdit, save: () => save(),
+  addTag, removeTag, closeDetail: () => guard(() => closeDetail()), cancel: backToRead, edit: startEdit, save: () => save(),
   keep: () => { pending = null; drawFoot(); $('#fTitle').focus(); },
   discard: () => { const f = pending; draft = null; pending = null; f(); },
   showLatest,
@@ -697,8 +727,8 @@ const acts = {
   toggleSel: () => { const id = selected; guard(() => { closeDetail(); toggle(id); }); },
   dismissSel: () => { const id = selected; guard(() => { closeDetail(); dismiss(id); }); },
   restore: b => restore(+b.closest('.row').dataset.id),
-  showDismissed: () => guard(() => { if (selected !== null) closeDetail(false); filter = []; setView('dismissed'); $('[data-key=back]').focus({ preventScroll: true }); }),
-  leaveDismissed: () => { filter = []; setView('open'); },
+  showDismissed: () => guard(() => { if (selected !== null) closeDetail(false); filter = []; facets = []; setView('dismissed'); $('[data-key=back]').focus({ preventScroll: true }); }),
+  leaveDismissed: () => { filter = []; facets = []; setView('open'); },
 };
 document.addEventListener('click', e => {
   if (e.target.id === 'scrim') return $('#detail').classList.contains('is-open') ? acts.closeDetail() : closeSide();
@@ -716,6 +746,8 @@ document.addEventListener('click', e => {
   else if (d.view) setView(d.view);
   else if (d.fold) { fold.set(d.fold, b.getAttribute('aria-expanded') !== 'true'); render('s' + d.fold); }
   else if (d.tog) { treeOpen.set(d.tog, !treeOpen.get(d.tog)); render('t' + d.tog); }
+  else if (d.facet) toggleFacet(d.facet);
+  else if (d.only) onlyFacet(d.only);
   else if (d.path !== undefined) setFilter(JSON.parse(d.path));
   else if (b.classList.contains('check')) { if (selected === id) acts.toggleSel(); else toggle(id); }
   else if (b.classList.contains('open') && selected !== id && !b.closest('.leaving')) guard(() => openDetail(id));
@@ -733,13 +765,14 @@ document.addEventListener('input', e => {
     if (!draft.due || !approxTouched) draft.approx = false;
     drawApprox();
   }
-  if (el.dataset.nw) draft.tag[el.dataset.nw] = el.value;
+  if (el.dataset.nw) { const [n, i] = el.dataset.nw.split('-'); draft.tags[n].names[i] = el.value; }
 });
 document.addEventListener('change', e => {
-  const i = +e.target.dataset.lv; if (Number.isNaN(i)) return;
-  const v = e.target.value; draft.fresh[i] = v === '+'; draft.tag[i] = v[0] === '=' ? v.slice(1) : '';
-  for (let j = i + 1; j < 4; j++) { draft.tag[j] = ''; draft.fresh[j] = false; } // 上の階層を変えたら、下は選び直す
-  drawLevels(); (draft.fresh[i] ? $(`[data-nw="${i}"]`) : $('#lv' + i)).focus();
+  const at = e.target.dataset.lv; if (!at) return;
+  const [n, i] = at.split('-').map(Number), d = draft.tags[n], v = e.target.value;
+  d.fresh[i] = v === '+'; d.names[i] = v[0] === '=' ? v.slice(1) : '';
+  for (let j = i + 1; j < 4; j++) { d.names[j] = ''; d.fresh[j] = false; } // 上の階層を変えたら、下は選び直す
+  drawLevels(); (d.fresh[i] ? $(`[data-nw="${at}"]`) : $('#lv' + at)).focus();
 });
 document.addEventListener('keydown', e => {
   if (e.isComposing) return;

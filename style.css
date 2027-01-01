@@ -122,7 +122,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .plan .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .plan .due{width:auto;margin:0;text-align:left}
 .plan+.lb,.plan~.lb{margin-top:16px}
-.filter{display:flex;align-items:center;gap:4px;padding:8px 0 0 12px}
+.filter{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:8px 0 0 12px}
 .path{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;font-size:13px}
 
 /* ---- 見出しと一覧 ---- */
@@ -170,24 +170,34 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:
 .add{flex:none;min-width:58px;min-height:44px;padding:0 4px 0 0;display:grid;place-items:center;font-size:13px;white-space:nowrap}
 .add span{padding:5px 8px;border:1px solid var(--line2);border-radius:8px}
 .add:hover span{border-color:var(--ring);background:var(--press)}
-.meta{flex:none;display:flex;align-items:center;gap:12px;max-width:100%}
-.due{width:104px;text-align:right;font-size:13px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
+.due{flex:none;width:104px;text-align:right;font-size:13px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
 .due.late{color:var(--ink);font-weight:700}
 .chip{display:inline-flex;min-width:0;max-width:240px;padding:1px 8px;border-radius:6px;font-size:12.5px;line-height:21px;white-space:nowrap;background:var(--cb,var(--cb0));color:var(--ct,var(--ct0))}
 .chip span{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.chip .co{flex:0 1 auto;min-width:0;white-space:pre} /* 狭い時は会社名だけを縮め、案件名を残す */
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.paths{display:flex;flex-direction:column;gap:8px;min-width:0}
+/* 絞り込みの札。押すと入れ切り */
+.facet{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;min-height:36px;padding:4px 11px;border:1px solid var(--line2);border-radius:18px;background:var(--field);font-size:13px;line-height:1.35;text-align:left}
+.facet>span{min-width:0;overflow-wrap:anywhere}
+.facet small{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.facet svg{width:12px;height:12px;flex:none}
+.facet:hover{background:var(--hover)}
+.facet.is-on{background:var(--pri);border-color:var(--pri);color:var(--on-pri);font-weight:600}
+.facet.is-on small{color:inherit}
+.facets{padding:0 12px 4px}
+.facets .none{padding:0 0 2px}
+.facets .lb{margin:10px 0 6px;font-weight:600}
+.facets .set{display:flex;flex-wrap:wrap;gap:6px}
+.treehead{margin:14px 12px 4px;padding-top:14px;border-top:1px solid var(--line);font-weight:600}
+.chip.press{min-height:28px;align-items:center}
+.chip.press:hover{text-decoration:underline}
+@media (pointer:coarse){.facet{min-height:44px;border-radius:22px}.chip.press{min-height:36px}}
 @container (max-width:640px){
   .col{padding:0 8px calc(96px + var(--foot))}
   .head{padding-top:22px}
   .open{flex-direction:column;align-items:stretch;justify-content:center;gap:4px;min-height:64px;padding:10px 12px 10px 0}
   .txt{flex:none}
-  .meta{justify-content:space-between}
   .due{width:auto}
-}
-@container (max-width:400px){ /* 細い欄では案件名だけにして、切れないようにする */
-  .row .chip .co{display:none}
-  .meta{flex-wrap:wrap;gap:2px 8px}
-  .due{margin-left:auto}
 }
 .empty{text-align:center;padding:88px 20px;color:var(--sub)}
 .empty .ring{width:44px;height:44px;margin:0 auto 18px;color:var(--ring);border-color:var(--line2)}
@@ -236,7 +246,11 @@ textarea.in{display:block;resize:none;overflow:hidden;font-size:16px;font-weight
 .duel{display:flex;gap:8px}
 .duel .in{flex:1;min-width:0}
 .duel .btn{padding:0 12px;font-size:13px;white-space:nowrap}
-.lv{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:8px}
+.tagset{margin:0 0 10px;padding:8px 12px 12px;border:1px solid var(--line2);border-radius:var(--r2);min-width:0}
+.tagset .lb{margin-bottom:5px}
+.btn.sm{min-height:44px;padding:0 14px;font-size:13px}
+.tagset .btn.sm{margin-top:10px}
+.lv{display:grid;grid-template-columns:76px 1fr;align-items:center;gap:8px}
 .lv+.lv{margin-top:8px}
 .lv .lb{margin:0}
 .lv .in.nw,.lv .err{grid-column:2;margin:0}

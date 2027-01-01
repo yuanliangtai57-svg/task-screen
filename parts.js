@@ -33,6 +33,31 @@
     };
   }
 
+  // タグの段。0: 区分, 1: 大, 2: 中, 3: 小。1つのタスクに、タグ（段の並び）は何個でも付く
+  const tagKey = (level, name) => JSON.stringify([level, name]);
+  // 一覧に出す札。大・中・小の順に並べ、同じ札は1つにする。区分だけのタグは区分を出す
+  function tagChips(tags) {
+    const out = new Map();
+    for (const level of [0, 1, 2, 3]) {
+      for (const tag of tags) {
+        if (tag[level] && (level || tag.length === 1) && !out.has(tagKey(level, tag[level]))) out.set(tagKey(level, tag[level]), { level, name: tag[level], path: tag.slice(0, level + 1), last: tag.length === level + 1 });
+      }
+    }
+    return [...out.values()];
+  }
+  // 札で絞る。keys の全部に合うか（別々のタグで合ってもよい）
+  const hasTags = (tags, keys) => keys.every((key) => { const [level, name] = JSON.parse(key); return tags.some((tag) => tag[level] === name); });
+  // 選べる札と件数。今の結果の中にある札だけを、大・中・小ごとに多い順で返す。選んでいる札は0件でも残す
+  function tagChoices(list, keys) {
+    const counts = new Map(keys.map((key) => [key, 0]));
+    for (const tags of list) {
+      const own = new Set(tags.flatMap((tag) => tag.map((name, level) => tagKey(level, name))));
+      for (const key of own) counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const all = [...counts].map(([key, n]) => { const [level, name] = JSON.parse(key); return { key, level, name, n }; });
+    return [1, 2, 3].map((level) => all.filter((c) => c.level === level).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'ja')));
+  }
+
   const NEAR = 44; // 同じ位置とみなす広さ（押せる範囲と同じ）
   const HOLD = 1000; // 行が入れ替わってから、同じ位置を受け付けない長さ
 
@@ -101,6 +126,6 @@
     return { run, write };
   }
 
-  root.PARTS = { createFold, createTapGuard, createRefresher, HOLD, EVERY, RETRY, SOON };
+  root.PARTS = { tagKey, tagChips, hasTags, tagChoices, createFold, createTapGuard, createRefresher, HOLD, EVERY, RETRY, SOON };
   if (typeof module === 'object') module.exports = root.PARTS;
 })(globalThis);

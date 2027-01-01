@@ -12,7 +12,8 @@
   function settle(x, today) {
     const dueNow = !!x.due && !x.dueApprox && x.due <= today;
     const state = !x.due ? 'none' : x.due < today ? (x.dueApprox ? 'approx-past' : 'overdue') : x.due === today ? 'today' : 'later';
-    return { ...x, tagText: x.tag.join(' › '), dueState: x.done ? 'none' : state, today: !x.done && !x.dismissed && (!!x.todayBy || dueNow) };
+    const tags = x.tags || [x.tag]; // タグが1つだった頃の控えには tags がない
+    return { ...x, tags, colors: x.colors || [x.color ?? null], tagText: tags.map(tag => tag.join(' › ')).join(' ; '), dueState: x.done ? 'none' : state, today: !x.done && !x.dismissed && (!!x.todayBy || dueNow) };
   }
 
   // 頼みごと1つを、手元のタスクに反映する
@@ -28,9 +29,17 @@
     if ('today' in c) Object.assign(next, { todayBy: c.today ? 'owner' : null, seen: true });
     if ('due' in c) { next.due = c.due || null; if (!('dueApprox' in c)) next.dueApprox = false; }
     for (const k of ['title', 'note', 'dueApprox']) if (k in c) next[k] = c[k];
-    if ('tag' in c) {
-      next.tag = c.tag;
-      next.color = tasks.find(y => y.tag[1] === c.tag[1] && y.tag[2] === c.tag[2])?.color ?? null;
+    const tags = c.tags || (c.tag && [c.tag, ...(x.tags || []).slice(1)]); // tag だけなのは、前の画面で送った分
+    if (tags) {
+      const colorOf = tag => {
+        for (const y of tasks) {
+          const i = (y.tags || [y.tag]).findIndex(z => z[1] === tag[1] && z[2] === tag[2]);
+          if (i > -1) return (y.colors || [y.color])[i] ?? null;
+        }
+        return null;
+      };
+      const colors = tags.map(colorOf);
+      Object.assign(next, { tag: tags[0], tags, color: colors[0], colors });
     }
     return next;
   }
